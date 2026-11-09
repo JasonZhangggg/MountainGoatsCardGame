@@ -4,9 +4,11 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.js",
-    "e2e": "node scripts/e2e.mjs http://localhost:8787/",
-    "levels": "node scripts/levels.mjs",
-    "dev": "wrangler dev",
+    "build": "node scripts/embed.mjs",
+    "dev": "wrangler dev --port 8787",
+    "dev:test": "wrangler dev --port 8787 --var SKIP_AFTER_MS:1500",
+    "test:protocol": "node scripts/protocol.mjs http://localhost:8787",
+    "e2e": "NODE_PATH=${NODE_PATH:-/opt/node-tools/node_modules} node scripts/e2e.mjs http://localhost:8787",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {

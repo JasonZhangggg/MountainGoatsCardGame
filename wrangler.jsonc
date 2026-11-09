@@ -3,5 +3,9 @@
   "name": "cliffhoof",
   "main": "worker.js",
   "compatibility_date": "2026-11-01",
-  "rules": [{ "type": "Text", "globs": ["**/public/*.html", "**/public/*.js"], "fallthrough": false }]
+  // Browser files are bundled into the Worker (no Static Assets upload), regenerated on every dev and deploy build.
+  "build": { "command": "node scripts/embed.mjs", "watch_dir": ["public", "src"] },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "observability": { "enabled": true, "logs": { "enabled": true, "head_sampling_rate": 1 }, "traces": { "enabled": true, "head_sampling_rate": 0.05 } }
 }
