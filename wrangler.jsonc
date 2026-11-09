@@ -1,8 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cliffhoof",
+  "main": "worker.js",
   "compatibility_date": "2026-11-01",
-  "assets": {
-    "directory": "./public"
-  }
+  "rules": [{ "type": "Text", "globs": ["**/public/*.html", "**/public/*.js"], "fallthrough": false }]
 }

@@ -2,7 +2,7 @@
 
 A goat-herding card game for the browser. You and a computer rival each race three mountain goats from the meadow to the summit. Land on a rival goat to headbutt it off its ledge. Cliffhoof is an original design, not a version of any published game.
 
-It runs as a static-assets [Cloudflare Worker](https://developers.cloudflare.com/workers/static-assets/). There is no server code and no build step.
+It runs as a single [Cloudflare Worker](https://developers.cloudflare.com/workers/). `worker.js` imports the four files in `public/` as text and serves them, so there is no build step and no separate asset upload.
 
 ## Rules in brief
 
@@ -20,6 +20,7 @@ The full rules are in the in-game **How to play** dialog.
 
 | Path | Role |
 | --- | --- |
+| `worker.js` | Serves the game files with their content types. Unknown paths get 404. |
 | `public/game.js` | Pure rules engine and the three rival difficulties. No DOM. |
 | `public/app.js` | UI: rendering, animations, input, save and restore. |
 | `public/sound.js` | Synthesized sound effects (Web Audio, no audio files). |
