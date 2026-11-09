@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyAction, score, topsHeld, MOUNTAINS } from '../src/rules.js';
+import { applyAction, createGame, publicView, score, topsHeld, MOUNTAINS } from '../src/rules.js';
 import { botMove } from '../test/bot.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -305,8 +305,50 @@ assert.ok(keyboardTurn, 'one turn was played with the keyboard');
 assert.ok(onesChecked > 0, 'the 1s control was exercised');
 assert.ok(previews > 5, 'many previews were checked');
 assert.ok(shotsTaken.has('game-desktop') && shotsTaken.has('game-phone'), 'mid-game screenshots taken');
-assert.deepEqual(errors, [], 'no console errors');
 
+step('rare events play back: knock, token, last bonus, final round');
+{
+  const game = createGame([{ name: 'Ana', color: '#f5c518' }, { name: 'Bea', color: '#f4f1e8' }], 3);
+  Object.assign(game, { bonuses: [6], phase: 'move', dice: [5, 5, 1, 1] });
+  game.players[0].tokens = [1, 1, 1, 1, 1, 0];
+  game.players[0].pos = [0, 0, 0, 0, 0, 1];
+  game.players[1].pos = [0, 0, 0, 0, 0, 2];
+  const after = applyAction(game, 0, { type: 'move', faces: [5, 5, 1, 1], groups: [[0, 1]] });
+  assert.deepEqual(after.events.map((e) => e.type), ['move', 'climb', 'knock', 'token', 'bonus', 'final-round']);
+  const seatsView = game.players.map(({ name, color }) => ({ name, color, connected: true, disconnectedAt: null }));
+  const view = (version, g) => ({ code: 'ABCDE', phase: 'playing', version, hostSeat: 0, you: 1, seats: seatsView, game: publicView(g), skipAfterMs: 20000, spectators: 0, now: Date.now() });
+  const script = [{ t: 'welcome', token: 'fake', seat: 1 }, { t: 'state', room: view(1, game) }, { t: 'state', room: view(2, after) }];
+  const fake = await player('Fake', { viewport: { width: 1280, height: 860 } });
+  // A scripted socket lets the real page play events that a random game rarely produces.
+  await fake.page.addInitScript((messages) => {
+    localStorage.setItem('cliffhoof:seat:ABCDE', 'fake');
+    window.WebSocket = class {
+      static OPEN = 1;
+      constructor() {
+        this.readyState = 1;
+        this.handlers = {};
+        setTimeout(() => {
+          this.handlers.open?.({});
+          messages.forEach((m, i) => setTimeout(() => this.handlers.message?.({ data: JSON.stringify(m) }), 300 + i * 400));
+        }, 50);
+      }
+      addEventListener(type, fn) { this.handlers[type] = fn; }
+      send() {}
+      close() {}
+    };
+  }, script);
+  await fake.page.goto(`${BASE}/r/ABCDE`);
+  await idle(fake, 2);
+  assert.match(await fake.page.getAttribute('#bonuses [data-bonus="6"]', 'class'), /taken/, 'the bonus chip is claimed');
+  assert.equal(await fake.page.getAttribute('#players [data-seat="0"] [data-score]', 'data-score'), String(score(after.players[0])), 'the score includes token and bonus');
+  assert.equal(await fake.page.isVisible('#final-banner'), true, 'the final round banner shows');
+  const log = await fake.page.$$eval('#log li', (items) => items.map((li) => li.textContent).join(' | '));
+  assert.match(log, /knocked Bea off the top of 10/);
+  assert.match(log, /\+6 bonus/);
+  assert.equal(await fake.page.getAttribute('.goat[data-player="1"][data-m="5"]', 'data-space'), '0', 'the knocked goat is back at the foot');
+}
+
+assert.deepEqual(errors, [], 'no console errors');
 observer.ws.close();
 await browser.close();
 step(`passed: ${state.game.players.length} players, full game played, ones checked ${onesChecked}x, ${previews} previews matched; screenshots in ${SHOTS}`);
