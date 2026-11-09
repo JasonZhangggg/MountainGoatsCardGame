@@ -54,22 +54,29 @@ function noise({ at = 0, dur = 0.3, gain = 0.08, freq = 600 } = {}) {
 const arpeggio = (notes, step, opts) => notes.forEach((f, i) => tone(f, { ...opts, at: i * step }));
 
 export const sfx = {
-  select: () => tone(660, { dur: 0.05, type: 'triangle', gain: 0.04 }),
-  card: () => noise({ dur: 0.12, gain: 0.05, freq: 2400 }),
-  discard: () => noise({ dur: 0.18, gain: 0.04, freq: 1500 }),
-  hop: () => {
-    tone(420, { dur: 0.09, to: 760, type: 'triangle' });
-    tone(520, { at: 0.13, dur: 0.09, to: 900, type: 'triangle' });
+  tap: () => tone(660, { dur: 0.05, type: 'triangle', gain: 0.04 }),
+  untap: () => tone(440, { dur: 0.05, type: 'triangle', gain: 0.035 }),
+  group: () => arpeggio([520, 700], 0.05, { dur: 0.07, type: 'triangle', gain: 0.04 }),
+  roll: () => {
+    for (let i = 0; i < 7; i++) noise({ at: i * 0.07 + Math.random() * 0.03, dur: 0.05, gain: 0.07, freq: 2600 + Math.random() * 1400 });
   },
-  thud: () => {
-    tone(140, { dur: 0.22, to: 55, gain: 0.18 });
-    noise({ dur: 0.12, gain: 0.08, freq: 900 });
+  land: () => noise({ dur: 0.08, gain: 0.08, freq: 1800 }),
+  confirm: () => tone(560, { dur: 0.12, to: 840, type: 'triangle', gain: 0.05 }),
+  hop: () => tone(420, { dur: 0.1, to: 780, type: 'triangle' }),
+  knock: () => {
+    tone(160, { dur: 0.25, to: 50, gain: 0.18 });
+    noise({ dur: 0.35, gain: 0.09, freq: 700 });
   },
-  rumble: () => {
-    noise({ dur: 0.7, gain: 0.12, freq: 380 });
-    tone(90, { dur: 0.5, to: 45, type: 'sawtooth', gain: 0.04 });
+  coin: () => arpeggio([988, 1319], 0.07, { dur: 0.16, type: 'square', gain: 0.025 }),
+  empty: () => tone(220, { dur: 0.18, type: 'triangle', gain: 0.04 }),
+  bonus: () => arpeggio([523, 659, 784, 1047, 1319], 0.08, { dur: 0.22, type: 'triangle', gain: 0.06 }),
+  horn: () => {
+    tone(392, { dur: 0.35, type: 'sawtooth', gain: 0.03 });
+    tone(523, { at: 0.3, dur: 0.5, type: 'sawtooth', gain: 0.03 });
   },
-  summit: () => arpeggio([523, 659, 784], 0.09, { dur: 0.18, type: 'triangle', gain: 0.06 }),
+  turn: () => arpeggio([660, 880], 0.1, { dur: 0.18, type: 'sine', gain: 0.06 }),
+  join: () => tone(600, { dur: 0.1, to: 900, type: 'sine', gain: 0.04 }),
+  error: () => tone(200, { dur: 0.15, type: 'square', gain: 0.03 }),
   win: () => arpeggio([523, 659, 784, 1047], 0.12, { dur: 0.3, type: 'triangle', gain: 0.07 }),
   lose: () => arpeggio([392, 330, 262], 0.16, { dur: 0.3, gain: 0.06 }),
 };

@@ -1,400 +1,263 @@
-import { createRequire } from 'node:module';
+// Browser suite against a running server: npm run dev:test, then npm run e2e.
+// Three browser contexts (desktop, phone, dark reduced-motion desktop) play a full game through the UI.
 import assert from 'node:assert/strict';
-import { newGame, isConsistentState, HUMAN, RIVAL } from '../public/game.js';
+import { createRequire } from 'node:module';
+import { mkdir } from 'node:fs/promises';
+import { applyAction, score, topsHeld, MOUNTAINS } from '../src/rules.js';
+import { botMove } from '../test/bot.js';
 
-const { chromium, devices } = createRequire(import.meta.url)('playwright');
-const url = process.argv[2] ?? 'http://localhost:8787/';
-const shots = process.argv[3] ?? '.';
-const only = process.argv[4];
+const { chromium } = createRequire(import.meta.url)('playwright');
+const BASE = (process.argv[2] ?? 'http://localhost:8787').replace(/\/$/, '');
+const SHOTS = process.env.SHOTS ?? '/tmp/claude-0/-home-user-mountaingoatscardgame/0fd8b3e2-b668-5575-a9d6-f2093e116e87/scratchpad/shots';
+await mkdir(SHOTS, { recursive: true });
 
-const browser = await chromium.launch();
+const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } : undefined;
+const browser = await chromium.launch({ proxy });
 const errors = [];
-const results = [];
+const started = Date.now();
+const step = (text) => console.log(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${text}`);
 
-function scenario({ mine, theirs, myCards, rivalCards, turn = HUMAN, seed = 11 }) {
-  const s = newGame(seed);
-  s.turn = turn;
-  s.players[HUMAN].goats = mine;
-  s.players[RIVAL].goats = theirs;
-  const take = (type) => s.deck.splice(s.deck.findIndex((c) => c.type === type), 1)[0];
-  for (const [p, types] of [[HUMAN, myCards], [RIVAL, rivalCards]]) {
-    if (!types) continue;
-    s.deck.push(...s.players[p].hand);
-    s.players[p].hand = types.map(take);
-  }
-  assert.ok(isConsistentState(s), 'scenario is a legal game state');
-  return JSON.stringify({ state: s, log: [] });
-}
-
-async function open(options) {
-  const context = await browser.newContext(options);
+async function player(label, options) {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, ...options });
   const page = await context.newPage();
-  const tag = options.label;
-  page.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`));
-  page.on('console', (m) => m.type() === 'error' && errors.push(`${tag}: ${m.text()}`));
-  const res = await page.goto(url);
-  assert.equal(res.status(), 200);
-  return { context, page };
+  page.on('console', (m) => m.type() === 'error' && errors.push(`${label}: ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`${label}: ${e.message}`));
+  return { label, context, page, phone: Boolean(options.isMobile) };
 }
 
-async function load(page, save, prefs) {
-  await page.evaluate(([s, p]) => {
-    localStorage.setItem('cliffhoof:v1', s);
-    if (p) localStorage.setItem('cliffhoof:prefs', p);
-  }, [save, prefs]);
-  await page.reload();
-  await page.waitForSelector('.card');
+const ana = await player('Ana', { viewport: { width: 1280, height: 860 } });
+const bea = await player('Bea', { viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+const cal = await player('Cal', { viewport: { width: 1100, height: 820 }, reducedMotion: 'reduce', colorScheme: 'dark' });
+const seats = [ana, bea, cal];
+await ana.context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+
+const press = (who, selector) => (who.phone ? who.page.tap(selector) : who.page.click(selector));
+const overflow = (who) => who.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+const shot = (who, name) => who.page.screenshot({ path: `${SHOTS}/${name}.png` });
+
+async function idle(who, version) {
+  await who.page.waitForFunction((v) => Number(document.body.dataset.version) >= v && !document.body.dataset.busy, version, { timeout: 20000 });
 }
 
-const isOpen = (page, id) => page.locator(`#${id}`).evaluate((d) => d.open);
-const waitHumanTurn = (page, timeout = 8000) =>
-  page.waitForFunction(() => document.getElementById('end').open || !document.querySelector('#hand .card')?.disabled, null, { timeout });
-const waitTurnPassed = (page) =>
-  page.waitForFunction(() => document.getElementById('end').open || /Rival's turn|won/.test(document.getElementById('status').textContent));
-const goatsOn = (page, pos) => page.$$eval(`.ledge[data-pos="${pos}"] .goat`, (gs) => gs.map((g) => g.dataset.key));
-const focusKey = (page) => page.evaluate(() => document.activeElement?.dataset?.focus ?? document.activeElement?.id ?? document.activeElement?.tagName);
-
-async function cardByName(page, name) {
-  const cards = page.locator('#hand .card');
-  for (let i = 0; i < await cards.count(); i++) if ((await cards.nth(i).locator('.name').textContent()) === name) return cards.nth(i);
-  throw new Error(`no ${name} card in hand`);
-}
-
-async function checkBoard(page) {
-  const narrow = await page.$$eval('.ledge.narrow', (ls) => ls.map((l) => l.querySelectorAll('.goat').length));
-  assert.ok(narrow.every((n) => n <= 1), 'narrow ledges show at most one goat');
-  assert.equal(await page.locator('.goat').count(), 6, 'six goats always on the board');
-}
-
-async function playGame(page, mode) {
-  for (let turn = 0; turn < 120; turn++) {
-    await waitHumanTurn(page, 10000);
-    if (await isOpen(page, 'end')) return page.locator('#end-title').textContent();
-    const cards = page.locator('#hand .card');
-    let played = false;
-    for (let i = 0; i < await cards.count() && !played; i++) {
-      if (mode === 'touch') await cards.nth(i).tap(); else await cards.nth(i).click();
-      const targets = page.locator('.goat.target');
-      if (await targets.count()) {
-        if (mode === 'touch') {
-          await targets.first().tap();
-          await targets.first().tap();
-        } else {
-          await targets.first().click();
-        }
-        played = true;
-      } else if (mode === 'touch') {
-        await cards.nth(i).tap();
-      } else {
-        await cards.nth(i).click();
-      }
-    }
-    if (!played) {
-      await cards.first().click();
-      await page.locator('#discard-btn').click();
-    }
-    try {
-      await waitTurnPassed(page);
-    } catch (e) {
-      await page.screenshot({ path: `${shots}/stalled.png` });
-      const why = await page.evaluate(() => ({
-        status: document.getElementById('status').textContent,
-        hint: document.getElementById('hint').textContent,
-        selected: document.querySelectorAll('#hand .card.selected').length,
-        enabled: document.querySelectorAll('#hand .card:not(:disabled)').length,
-        targets: document.querySelectorAll('.goat.target').length,
-        log: document.querySelector('#log li')?.textContent,
-      }));
-      throw new Error(`turn did not pass after the ${played ? 'play' : 'discard'}: ${JSON.stringify(why)}`);
-    }
-    await checkBoard(page);
+class Observer {
+  constructor(code) {
+    this.ws = new WebSocket(`${BASE.replace(/^http/, 'ws')}/api/rooms/${code}/ws`);
+    this.waiters = [];
+    this.ws.addEventListener('open', () => this.ws.send(JSON.stringify({ t: 'hello' })));
+    this.ws.addEventListener('message', ({ data }) => {
+      const msg = JSON.parse(data);
+      if (msg.t !== 'state') return;
+      this.state = msg.room;
+      this.waiters = this.waiters.filter((w) => !w());
+    });
   }
-  throw new Error('game did not finish within 120 human turns');
-}
 
-const desktop = { label: 'desktop', viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 };
-const phone = { label: 'phone', ...devices['iPhone 13'] };
-
-const tests = {
-  async 'first visit shows rules, then a fresh board'() {
-    const { context, page } = await open(desktop);
-    assert.ok(await isOpen(page, 'rules'), 'rules open on first visit');
-    await page.screenshot({ path: `${shots}/desktop-rules.png` });
-    await page.locator('#rules button[type=submit]').click();
-    assert.deepEqual((await goatsOn(page, 0)).length, 6, 'all goats start in the meadow');
-    assert.equal(await page.locator('#hand .card').count(), 4, 'four cards in hand');
-    assert.match(await page.locator('#hint').textContent(), /Pick a card/);
-    assert.match(await page.locator('#status').textContent(), /Your turn/);
-    await page.reload();
-    assert.ok(!(await isOpen(page, 'rules')), 'returning visitors skip the rules');
-    await page.locator('#rules-btn').click();
-    assert.ok(await isOpen(page, 'rules'), 'How to play reopens the rules');
-    await context.close();
-  },
-
-  async 'selecting, previewing, deselecting'() {
-    const { context, page } = await open(desktop);
-    await load(page, scenario({ mine: [0, 0, 1], theirs: [4, 0, 0], myCards: ['climb3', 'climb2', 'leap', 'rockslide'] }));
-    const climb3 = await cardByName(page, 'Climb 3');
-    await climb3.click();
-    assert.equal(await climb3.getAttribute('aria-pressed'), 'true');
-    assert.match(await page.locator('#hint').textContent(), /Climb 3: pick a glowing goat to move it up 3/);
-    assert.equal(await page.locator('.goat.target').count(), 3, 'all three of my goats can climb 3');
-    assert.equal(await page.locator('.goat.rival.target').count(), 0, 'rival goats are not climb targets');
-    await page.locator('.goat[data-key="0-2"]').hover();
-    assert.equal(await page.locator('.ledge.preview').getAttribute('data-pos'), '4', 'ghost lands on ledge 4');
-    assert.equal(await page.locator('.ghost-goat').count(), 1);
-    assert.equal(await page.locator('.goat.will-hit').getAttribute('data-key'), '1-0', 'rival goat on 4 is marked for a headbutt');
-    assert.match(await page.locator('#hint').textContent(), /Headbutts rival goat 1 down to ledge 2.*Click to play/);
-    await page.screenshot({ path: `${shots}/desktop-preview-headbutt.png` });
-    await page.mouse.move(5, 5);
-    assert.equal(await page.locator('.ghost-goat').count(), 0, 'moving away clears the preview');
-    assert.match(await page.locator('#hint').textContent(), /Climb 3:/);
-    await page.keyboard.press('Escape');
-    assert.equal(await page.locator('#hand .card.selected').count(), 0, 'Escape deselects the card');
-    assert.equal(await page.locator('.goat.target').count(), 0);
-    assert.ok(await page.locator('#discard-btn').isDisabled(), 'discard needs a selected card');
-    const slide = await cardByName(page, 'Rockslide');
-    await slide.click();
-    assert.equal(await page.locator('.goat.target').count(), 1, 'rockslide targets the rival goat on a narrow ledge');
-    assert.equal(await page.locator('.goat.target').getAttribute('data-key'), '1-0');
-    await page.locator('.goat.target').hover();
-    assert.equal(await page.locator('.ledge.preview').getAttribute('data-pos'), '0', 'knocked to 1, finds my goat there, slides to the meadow');
-    await context.close();
-  },
-
-  async 'headbutt plays out with animation, effects, log, and redraw'() {
-    const { context, page } = await open(desktop);
-    await load(page, scenario({ mine: [0, 0, 1], theirs: [4, 0, 0], myCards: ['climb3', 'climb2', 'climb1', 'climb4'], rivalCards: ['climb1', 'climb1', 'climb1', 'climb1'] }));
-    await (await cardByName(page, 'Climb 3')).click();
-    await page.locator('.goat[data-key="0-2"]').click();
-    await page.waitForFunction(() => document.querySelector('.goat[data-key="0-2"]')?.closest('.ledge').dataset.pos === '4');
-    const animating = await page.$$eval('.goat', (gs) => gs.filter((g) => g.getAnimations().length).map((g) => g.dataset.key).sort());
-    assert.deepEqual(animating, ['0-2', '1-0'], 'mover hops and victim tumbles');
-    assert.ok(await page.locator('#fx span').count() > 0, 'impact effects spawn');
-    assert.deepEqual(await goatsOn(page, 2), ['1-0'], 'rival goat knocked from 4 to 2');
-    assert.equal(await page.locator('#hand .card.dealt').count(), 1, 'one new card is dealt in');
-    assert.match(await page.locator('#log li').nth(0).textContent(), /Headbutt! The rival's goat 1 was knocked down to ledge 2/);
-    assert.match(await page.locator('#log li').nth(1).textContent(), /You played Climb 3\. Goat 3 climbed from ledge 1 to ledge 4/);
-    assert.match(await page.locator('#status').textContent(), /Rival's turn/);
-    await page.screenshot({ path: `${shots}/desktop-headbutt.png` });
-    await page.waitForSelector('.reveal');
-    assert.match(await page.locator('.reveal').textContent(), /Rival playsClimb 1/);
-    await page.screenshot({ path: `${shots}/desktop-reveal.png` });
-    await waitHumanTurn(page);
-    await page.waitForFunction(() => !document.querySelector('.reveal'), null, { timeout: 1000 });
-    assert.match(await page.locator('#log li').nth(0).textContent(), /^Rival played Climb 1/);
-    await context.close();
-  },
-
-  async 'rockslide drops rocks and knocks the goat down 3'() {
-    const { context, page } = await open(desktop);
-    await load(page, scenario({ mine: [0, 0, 0], theirs: [5, 0, 0], myCards: ['rockslide', 'climb1', 'climb1', 'climb1'] }));
-    await (await cardByName(page, 'Rockslide')).click();
-    await page.locator('.goat.target').click();
-    await page.waitForFunction(() => document.querySelector('.goat[data-key="1-0"]')?.closest('.ledge').dataset.pos === '2');
-    assert.ok(await page.$$eval('#fx span', (s) => s.some((x) => x.textContent === '🪨')), 'rocks fall');
-    assert.match(await page.locator('#log li').nth(0).textContent(), /Rockslide.*tumbled from ledge 5 to ledge 2/);
-    await context.close();
-  },
-
-  async 'discarding a card'() {
-    const { context, page } = await open(desktop);
-    await load(page, scenario({ mine: [0, 0, 0], theirs: [3, 0, 0], myCards: ['rockslide', 'climb2', 'climb1', 'climb1'] }));
-    await (await cardByName(page, 'Rockslide')).click();
-    assert.match(await page.locator('#hint').textContent(), /Rockslide can't be used right now/, 'unusable card explains itself');
-    assert.equal(await page.locator('.goat.target').count(), 0);
-    await page.locator('#discard-btn').click();
-    await waitTurnPassed(page);
-    assert.match(await page.locator('#log li').nth(0).textContent(), /You discarded Rockslide/);
-    assert.match(await page.locator('#scores').textContent(), /Discard Rockslide/);
-    await context.close();
-  },
-
-  async 'winning shows the end screen and play again resets'() {
-    const { context, page } = await open(desktop);
-    await load(page, scenario({ mine: [10, 10, 8], theirs: [0, 0, 0], myCards: ['climb2', 'climb1', 'climb1', 'climb1'] }));
-    await (await cardByName(page, 'Climb 2')).click();
-    await page.locator('.goat[data-key="0-2"]').hover();
-    assert.match(await page.locator('#hint').textContent(), /That wins the game/);
-    await page.locator('.goat[data-key="0-2"]').click();
-    await page.waitForFunction(() => document.getElementById('end').open, null, { timeout: 5000 });
-    assert.equal(await page.locator('#end-title').textContent(), 'King of the crag!');
-    assert.match(await page.locator('#status').textContent(), /You won/);
-    await page.screenshot({ path: `${shots}/desktop-win.png` });
-    await page.locator('#again-btn').click();
-    await page.waitForFunction(() => document.querySelectorAll('.ledge.meadow .goat').length === 6);
-    assert.ok(!(await isOpen(page, 'end')));
-    await context.close();
-  },
-
-  async 'losing shows the end screen and the board stays viewable'() {
-    const { context, page } = await open(desktop);
-    await load(page, scenario({ mine: [0, 0, 0], theirs: [10, 10, 9], myCards: ['climb1', 'climb1', 'climb1', 'climb1'], rivalCards: ['climb2', 'climb2', 'climb2', 'climb2'] }));
-    await page.locator('#hand .card').first().click();
-    await page.locator('#discard-btn').click();
-    await page.waitForFunction(() => document.getElementById('end').open, null, { timeout: 8000 });
-    assert.equal(await page.locator('#end-title').textContent(), 'Outclimbed this time.');
-    assert.match(await page.locator('#end-text').textContent(), /Normal rival reached the summit first.*Easy rival/);
-    await page.getByRole('button', { name: 'Look at the board' }).click();
-    assert.ok(!(await isOpen(page, 'end')));
-    assert.equal((await goatsOn(page, 10)).length, 3, 'rival herd visible on the summit');
-    assert.equal(await page.locator('#hand .card:not(:disabled)').count(), 0, 'no moves after the game ends');
-    await page.locator('#new-btn').click();
-    assert.ok(!(await isOpen(page, 'confirm')), 'finished games restart without a confirm');
-    await page.waitForFunction(() => document.querySelectorAll('.ledge.meadow .goat').length === 6);
-    await context.close();
-  },
-
-  async 'new game asks before abandoning a game in progress'() {
-    const { context, page } = await open(desktop);
-    await page.locator('#rules button[type=submit]').click();
-    await page.locator('#hand .card').first().click();
-    await page.locator('#discard-btn').click();
-    await waitHumanTurn(page);
-    const before = await page.locator('#log').textContent();
-    await page.locator('#new-btn').click();
-    assert.ok(await isOpen(page, 'confirm'), 'confirm opens mid-game');
-    await page.getByRole('button', { name: 'Keep playing' }).click();
-    assert.equal(await page.locator('#log').textContent(), before, 'keep playing leaves the game alone');
-    await page.locator('#new-btn').click();
-    await page.locator('#confirm-new').click();
-    await page.waitForFunction(() => document.querySelectorAll('#log li').length === 1);
-    assert.match(await page.locator('#log').textContent(), /A new climb begins/);
-    await context.close();
-  },
-
-  async 'options change difficulty and sound, and persist'() {
-    const { context, page } = await open(desktop);
-    await page.locator('#rules button[type=submit]').click();
-    assert.equal(await page.locator('#level-chip').textContent(), 'Normal rival');
-    await page.locator('#options-btn').click();
-    assert.ok(await isOpen(page, 'options'));
-    assert.equal(await page.locator('input[name=level]:checked').getAttribute('value'), 'normal');
-    assert.equal(await page.locator('#options .choice').count(), 4, 'three levels and a sound toggle');
-    await page.locator('label.choice', { hasText: 'Hard' }).click();
-    await page.locator('#sound-toggle').uncheck();
-    await page.screenshot({ path: `${shots}/desktop-options.png` });
-    await page.getByRole('button', { name: 'Done' }).click();
-    assert.equal(await page.locator('#level-chip').textContent(), 'Hard rival');
-    await page.reload();
-    assert.equal(await page.locator('#level-chip').textContent(), 'Hard rival', 'difficulty persists');
-    await page.locator('#level-chip').click();
-    assert.ok(await isOpen(page, 'options'), 'the difficulty chip opens options');
-    assert.ok(!(await page.locator('#sound-toggle').isChecked()), 'sound setting persists');
-    await page.keyboard.press('Escape');
-    await context.close();
-  },
-
-  async 'keyboard-only play'() {
-    const { context, page } = await open(desktop);
-    await load(page, scenario({ mine: [0, 0, 0], theirs: [0, 0, 0], myCards: ['climb2', 'climb1', 'climb1', 'climb1'] }));
-    await page.locator('#hand .card').first().focus();
-    await page.keyboard.press('Enter');
-    assert.match(await focusKey(page), /^card-/, 'focus stays on the selected card');
-    for (let i = 0; i < 25 && !(await page.evaluate(() => document.activeElement.classList.contains('target'))); i++) await page.keyboard.press('Shift+Tab');
-    assert.ok(await page.evaluate(() => document.activeElement.classList.contains('target')), 'Tab reaches a glowing goat');
-    assert.equal(await page.locator('.ghost-goat').count(), 1, 'focus previews the move');
-    assert.match(await page.locator('#hint').textContent(), /Press Enter to play/);
-    await page.keyboard.press('Enter');
-    await waitTurnPassed(page);
-    assert.notEqual(await focusKey(page), 'BODY', 'focus never drops to the page body');
-    await waitHumanTurn(page);
-    assert.match(await focusKey(page), /^card-/, 'focus returns to my hand on my turn');
-    await context.close();
-  },
-
-  async 'saved games survive a reload, including mid rival turn'() {
-    const { context, page } = await open(desktop);
-    await page.locator('#rules button[type=submit]').click();
-    await (await page.locator('#hand .card').first()).click();
-    await page.locator('#discard-btn').click();
-    await waitTurnPassed(page);
-    await page.reload();
-    await waitHumanTurn(page);
-    assert.match(await page.locator('#log li').nth(0).textContent(), /^Rival/, 'rival finishes its turn after reload');
-    const board = await page.$$eval('.goat', (gs) => gs.map((g) => g.getAttribute('aria-label')).sort());
-    await page.reload();
-    assert.deepEqual(await page.$$eval('.goat', (gs) => gs.map((g) => g.getAttribute('aria-label')).sort()), board);
-    await page.evaluate(() => localStorage.setItem('cliffhoof:v1', '{"state":{"players":[]}, "log": []}'));
-    await page.reload();
-    assert.equal((await goatsOn(page, 0)).length, 6, 'a corrupt save falls back to a new game');
-    await context.close();
-  },
-
-  async 'desktop full games against every difficulty'() {
-    const { context, page } = await open(desktop);
-    await page.locator('#rules button[type=submit]').click();
-    const outcomes = [];
-    for (const level of ['easy', 'normal', 'hard']) {
-      await load(page, scenario({ mine: [0, 0, 0], theirs: [0, 0, 0], seed: outcomes.length + 40 }), JSON.stringify({ level, sound: true }));
-      outcomes.push(`${level}: ${await playGame(page, 'mouse')}`);
-      await page.locator('#again-btn').click();
-    }
-    await page.screenshot({ path: `${shots}/desktop-after-games.png` });
-    results.push(`desktop full games: ${outcomes.join(' | ')}`);
-    await context.close();
-  },
-
-  async 'phone fits the screen and uses tap-to-preview'() {
-    const { context, page } = await open(phone);
-    await page.locator('#rules button[type=submit]').tap();
-    const fit = await page.evaluate(() => ({
-      meadow: document.querySelector('.ledge.meadow').getBoundingClientRect().bottom,
-      hand: document.querySelector('.hand-wrap').getBoundingClientRect().top,
-      overflow: document.documentElement.scrollWidth - window.innerWidth,
-    }));
-    assert.ok(fit.meadow <= fit.hand, `meadow visible above the hand (${JSON.stringify(fit)})`);
-    assert.ok(fit.overflow <= 0, 'no horizontal scroll');
-    await load(page, scenario({ mine: [0, 0, 1], theirs: [4, 0, 0], myCards: ['climb3', 'climb2', 'climb1', 'climb1'] }));
-    await (await cardByName(page, 'Climb 3')).tap();
-    await page.locator('.goat[data-key="0-2"]').tap();
-    assert.equal(await page.locator('.ghost-goat').count(), 1, 'first tap previews');
-    assert.ok(await page.locator('#play-btn').isVisible(), 'Play button appears');
-    assert.match(await page.locator('#hint').textContent(), /Tap again or press Play/);
-    assert.match(await page.locator('#status').textContent(), /Your turn/, 'nothing played yet');
-    await page.screenshot({ path: `${shots}/phone-preview.png` });
-    await page.locator('#play-btn').tap();
-    await waitTurnPassed(page);
-    assert.deepEqual(await goatsOn(page, 4), ['0-2'], 'Play confirms the previewed move');
-    await page.waitForSelector('.reveal');
-    await page.screenshot({ path: `${shots}/phone-reveal.png` });
-    const outcome = await playGame(page, 'touch');
-    results.push(`phone full game: ${outcome}`);
-    await page.screenshot({ path: `${shots}/phone-end.png` });
-    await context.close();
-  },
-
-  async 'reduced motion and dark mode still play a full game'() {
-    const { context, page } = await open({ ...phone, label: 'phone-reduced-dark', reducedMotion: 'reduce', colorScheme: 'dark' });
-    await page.locator('#rules button[type=submit]').tap();
-    await page.locator('#hand .card').first().tap();
-    await page.screenshot({ path: `${shots}/phone-dark.png` });
-    await page.locator('#hand .card').first().tap();
-    const outcome = await playGame(page, 'mouse');
-    assert.equal(await page.locator('#fx span').count(), 0, 'no effects under reduced motion');
-    results.push(`reduced-motion game: ${outcome}`);
-    await context.close();
-  },
-};
-
-let failed = 0;
-for (const [name, fn] of Object.entries(tests)) {
-  if (only && !name.includes(only)) continue;
-  const t0 = Date.now();
-  try {
-    await fn();
-    console.log(`ok   ${name} (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
-  } catch (e) {
-    failed++;
-    console.log(`FAIL ${name}\n     ${e.message.split('\n').slice(0, 4).join('\n     ')}`);
+  until(pred, what, ms = 20000) {
+    if (this.state && pred(this.state)) return Promise.resolve(this.state);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`observer timed out waiting for ${what}`)), ms);
+      this.waiters.push(() => {
+        if (!pred(this.state)) return false;
+        clearTimeout(timer);
+        resolve(this.state);
+        return true;
+      });
+    });
   }
 }
+
+step('landing');
+await ana.page.goto(BASE);
+await ana.page.waitForSelector('#landing:not([hidden]) #hero-board svg');
+await ana.page.evaluate(() => document.fonts.ready);
+await shot(ana, 'landing-desktop');
+await bea.page.goto(BASE);
+assert.equal(await overflow(bea), 0, 'landing has no horizontal overflow on a phone');
+await shot(bea, 'landing-phone');
+
+step('create and join');
+await ana.page.fill('#name-input', 'Ana');
+await ana.page.click('#create-btn');
+await ana.page.waitForSelector('#lobby:not([hidden])');
+const code = (await ana.page.textContent('#lobby-code')).trim();
+assert.match(code, /^[A-Z2-9]{5}$/, 'lobby shows the room code');
+assert.equal(new URL(ana.page.url()).pathname, `/r/${code}`, 'the address bar holds the invite link');
+
+await bea.page.goto(`${BASE}/r/${code}`);
+await bea.page.waitForSelector('#join:not([hidden])');
+await bea.page.fill('#join-name', 'Bea');
+await press(bea, '#join-submit');
+await bea.page.waitForSelector('#lobby:not([hidden])');
+
+await cal.page.goto(BASE);
+await cal.page.fill('#name-input', 'Cal');
+await cal.page.fill('#code-input', code.toLowerCase());
+await cal.page.click('#join-btn');
+await cal.page.waitForSelector('#join:not([hidden])');
+assert.equal(await cal.page.inputValue('#join-name'), 'Cal', 'the join form remembers the name');
+await cal.page.click('#join-submit');
+await cal.page.waitForSelector('#lobby:not([hidden])');
+
+await ana.page.waitForFunction(() => document.querySelectorAll('#seats [data-seat]').length === 3);
+assert.equal(await ana.page.isEnabled('#start-btn'), true, 'host can start with three players');
+assert.equal(await bea.page.isVisible('#start-btn'), false, 'only the host sees Start');
+assert.match(await bea.page.textContent('#lobby-wait'), /Waiting for Ana to start/);
+await ana.page.click('#copy-link');
+await ana.page.waitForFunction(() => document.querySelector('#copy-link').textContent === 'Copied!');
+assert.equal(await ana.page.evaluate(() => navigator.clipboard.readText()), `${BASE}/r/${code}`, 'copied the invite link');
+assert.equal(await overflow(bea), 0, 'lobby fits a phone');
+await shot(ana, 'lobby-desktop');
+await shot(bea, 'lobby-phone');
+
+step('start');
+await ana.page.click('#start-btn');
+for (const s of seats) await s.page.waitForSelector('#game:not([hidden])');
+const observer = new Observer(code);
+let state = await observer.until((r) => r.phase === 'playing', 'game start');
+
+let reloaded = false;
+let onesChecked = 0;
+let keyboardTurn = false;
+let previews = 0;
+const shotsTaken = new Set();
+
+async function scoresOn(who) {
+  return who.page.$$eval('#players [data-seat] [data-score]', (els) => els.map((e) => Number(e.dataset.score)));
+}
+
+async function checkScores(version) {
+  for (const s of seats) {
+    await idle(s, version);
+    assert.deepEqual(await scoresOn(s), state.game.scores, `${s.label} shows the same scores at v${version}`);
+  }
+}
+
+while (state.phase === 'playing') {
+  const { turn, turnCount } = state.game;
+  const who = seats[turn];
+  await checkScores(state.version);
+
+  if (!reloaded && turnCount === 4) {
+    step(`reload ${bea.label}'s page mid-game`);
+    await bea.page.reload();
+    await bea.page.waitForSelector('#game:not([hidden])');
+    state = await observer.until((r) => r.seats[1].connected && r.version > state.version, 'Bea back');
+    await idle(bea, state.version);
+    assert.match(await bea.page.textContent('#players [data-seat="1"]'), /You/, 'Bea keeps her seat after a reload');
+    reloaded = true;
+    continue;
+  }
+
+  const useKeyboard = !keyboardTurn && who === cal && turnCount > 2;
+  if (useKeyboard) {
+    await cal.page.locator('body').focus();
+    await cal.page.keyboard.press('r');
+  } else {
+    await press(who, '#roll-btn');
+  }
+  state = await observer.until((r) => r.game.turnCount === turnCount && r.game.phase === 'move', 'roll');
+  await idle(who, state.version);
+  const dice = state.game.dice;
+  const move = botMove(state.game);
+  const keyboardOk = useKeyboard && move.faces.every((f, i) => f === dice[i]);
+
+  const ones = dice.flatMap((d, i) => (d === 1 ? [i] : []));
+  if (ones.length >= 2) {
+    assert.equal(await who.page.locator(`#face-${ones[0]}`).count(), 0, 'one 1 always stays');
+    const i = ones[1];
+    await who.page.selectOption(`#face-${i}`, '6');
+    assert.equal(await who.page.getAttribute(`#die-${i}`, 'data-face'), '6', 'the converted die shows its new face');
+    assert.match(await who.page.getAttribute(`#die-${i}`, 'class'), /changed/);
+    await who.page.selectOption(`#face-${i}`, '1');
+    onesChecked++;
+  } else {
+    assert.equal(await who.page.locator('#dice select').count(), 0, 'no face controls without two 1s');
+  }
+  for (const [i, f] of move.faces.entries()) {
+    if (f !== dice[i]) await who.page.selectOption(`#face-${i}`, String(f));
+  }
+  for (const [gi, group] of move.groups.entries()) {
+    if (gi > 0) {
+      if (keyboardOk) await who.page.keyboard.press('n');
+      else await press(who, '#new-group');
+    }
+    for (const d of group) {
+      if (keyboardOk) await who.page.keyboard.press(String(d + 1));
+      else await press(who, `#die-${d}`);
+    }
+  }
+  const targets = await who.page.$$eval('#groups [data-group]', (els) => els.map((e) => e.dataset.target));
+  assert.deepEqual(targets.filter(Boolean).map(Number), move.groups.map((g) => g.reduce((s, d) => s + move.faces[d], 0)), 'each group card names the mountain it climbs');
+
+  const before = state.game.players[turn].pos;
+  const expected = applyAction(state.game, turn, move);
+  const ghosts = await who.page.$$eval('[data-ghost]', (els) => els.map((e) => [Number(e.dataset.m), Number(e.dataset.space)]));
+  const predicted = MOUNTAINS.flatMap((_, m) => (expected.players[turn].pos[m] !== before[m] ? [[m, expected.players[turn].pos[m]]] : []));
+  assert.deepEqual(ghosts.sort(), predicted.sort(), 'ghost goats sit where the move will land');
+  if (ghosts.length) previews++;
+
+  const shotName = who === ana ? 'game-desktop' : who === bea ? 'game-phone' : null;
+  if (shotName && !shotsTaken.has(shotName) && turnCount >= 6 && ghosts.length) {
+    await shot(who, shotName);
+    if (who.phone) {
+      assert.equal(await overflow(who), 0, 'game screen fits a phone');
+      await who.page.screenshot({ path: `${SHOTS}/game-phone-full.png`, fullPage: true });
+    }
+    shotsTaken.add(shotName);
+  }
+
+  if (keyboardOk) {
+    await who.page.locator('body').focus();
+    await who.page.keyboard.press('Enter');
+    keyboardTurn = true;
+  } else {
+    await press(who, '#confirm-btn');
+  }
+  state = await observer.until((r) => r.game.turnCount === turnCount + 1, 'move result');
+  const after = state.game.players[turn].pos;
+  for (const [m, k] of ghosts) assert.equal(after[m], k, `the result matches the preview on mountain ${MOUNTAINS[m].n}`);
+  MOUNTAINS.forEach((_, m) => ghosts.some(([gm]) => gm === m) || assert.equal(after[m], before[m], 'mountains without a ghost did not move'));
+  if (state.game.turnCount % 9 === 0) step(`turn ${state.game.turnCount}, scores ${state.game.scores.join('/')}`);
+}
+
+step('game over');
+assert.equal(state.phase, 'over');
+for (const s of seats) await idle(s, state.version);
+const order = state.game.players
+  .map((p, i) => ({ name: p.name, points: score(p), tops: topsHeld(p), i }))
+  .sort((a, b) => b.points - a.points || b.tops - a.tops || a.i - b.i);
+const winners = state.game.winners.map((i) => state.game.players[i].name);
+for (const s of seats) {
+  assert.equal(await s.page.isVisible('#end'), true, `${s.label} sees the end screen`);
+  const ranking = await s.page.$$eval('#ranking .rank', (els) => els.map((e) => ({ name: e.dataset.name, points: Number(e.dataset.points) })));
+  assert.deepEqual(ranking.map((r) => r.points), order.map((o) => o.points), `${s.label}'s ranking points match`);
+  assert.deepEqual(new Set(ranking.slice(0, winners.length).map((r) => r.name)), new Set(winners), `${s.label}'s ranking starts with the winners`);
+  const title = await s.page.textContent('#end-title');
+  assert.ok(winners.includes(s.label) ? /You/.test(title) : winners.some((w) => title.includes(w)), `${s.label}'s title names the winner`);
+}
+assert.equal(await ana.page.isVisible('#rematch-btn'), true, 'host can rematch');
+assert.match(await bea.page.textContent('#rematch-wait'), /Waiting for Ana/, 'others see who can rematch');
+assert.equal(await overflow(bea), 0, 'end screen fits a phone');
+await ana.page.waitForTimeout(1200);
+await shot(ana, 'end-desktop');
+await shot(bea, 'end-phone');
+
+step('rematch');
+await ana.page.click('#rematch-btn');
+state = await observer.until((r) => r.phase === 'playing', 'rematch');
+for (const s of seats) await idle(s, state.version);
+assert.equal(state.game.players[0].name, 'Bea', 'the next player goes first in the rematch');
+assert.equal(await bea.page.textContent('#turn-title'), 'Your turn');
+assert.equal(await ana.page.textContent('#turn-title'), "Bea's turn");
+assert.deepEqual(await scoresOn(cal), [0, 0, 0]);
+
+assert.ok(reloaded, 'reload check ran');
+assert.ok(keyboardTurn, 'one turn was played with the keyboard');
+assert.ok(onesChecked > 0, 'the 1s control was exercised');
+assert.ok(previews > 5, 'many previews were checked');
+assert.ok(shotsTaken.has('game-desktop') && shotsTaken.has('game-phone'), 'mid-game screenshots taken');
+assert.deepEqual(errors, [], 'no console errors');
+
+observer.ws.close();
 await browser.close();
-for (const r of results) console.log(r);
-if (errors.length) {
-  failed++;
-  console.log('console/page errors:\n  ' + errors.join('\n  '));
-}
-console.log(failed ? `${failed} failing` : 'all e2e checks passed');
-process.exit(failed ? 1 : 0);
+step(`passed: ${state.game.players.length} players, full game played, ones checked ${onesChecked}x, ${previews} previews matched; screenshots in ${SHOTS}`);
