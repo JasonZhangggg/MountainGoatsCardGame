@@ -56,7 +56,7 @@
   button { font: inherit; color: inherit; cursor: pointer; }
   .app {
     max-width: 1040px; margin: 0 auto; padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
-    display: grid; gap: 16px; grid-template-columns: 1fr;
+    display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr);
   }
   header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   header h1 { margin: 0; font-size: 1.5rem; letter-spacing: -.01em; flex: 1; }
@@ -75,7 +75,7 @@
   }
   .ledge {
     position: relative; min-height: 46px; border-radius: 12px; display: flex; align-items: center;
-    justify-content: center; gap: 4px; padding: 4px 30px; transition: box-shadow .15s, outline-color .15s;
+    justify-content: center; flex-wrap: wrap; gap: 4px; padding: 4px 30px; transition: box-shadow .15s, outline-color .15s;
     width: calc(52% + (10 - var(--pos)) * 4.8%); background: var(--rock);
     box-shadow: inset 0 -4px 0 var(--rock-dark); outline: 3px solid transparent; outline-offset: 2px;
   }
@@ -85,13 +85,13 @@
   .ledge.meadow, .ledge.summit { min-height: 62px; padding: 18px 8px 6px; }
   .ledge.meadow .ledge-label, .ledge.summit .ledge-label, .ledge.summit .ledge-tag { top: 3px; transform: none; font-size: .65rem; }
   .ledge.summit .ledge-label { color: rgba(0,0,0,.6); }
+  .ledge.summit .goat + .goat { margin-left: -16px; }
   .ledge.preview { outline-color: var(--accent); }
   .ledge-label {
     position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: .75rem; font-weight: 700;
     color: var(--ledge-ink); font-variant-numeric: tabular-nums;
   }
   .ledge-tag { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: .9rem; }
-  .ledge.summit .goat + .goat, .ledge.meadow .goat + .goat, .ledge.outcrop .goat + .goat { margin-left: -12px; }
 
   .goat {
     width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 21px;
@@ -115,14 +115,15 @@
   .side { display: grid; gap: 12px; align-content: start; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px; box-shadow: var(--shadow); }
   .status { font-weight: 700; min-height: 1.4em; }
+  #status { display: block; }
   .status small { display: block; font-weight: 500; color: var(--muted); min-height: 1.4em; }
-  .scores { display: flex; gap: 16px; font-size: .9rem; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
+  .scores { display: flex; gap: 16px; font-size: .9rem; font-weight: 400; color: var(--muted); margin-top: 6px; flex-wrap: wrap; align-items: center; }
   .scores b { color: var(--ink); }
   .rival-hand { display: flex; gap: 4px; align-items: center; }
   .card-back { width: 14px; height: 20px; border-radius: 3px; background: var(--rival); }
 
   .hand-wrap { position: sticky; bottom: 0; z-index: 5; padding-bottom: env(safe-area-inset-bottom); }
-  .hand { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .hand { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
   .card {
     aspect-ratio: 5 / 7; border-radius: 12px; border: 2px solid var(--line); background: var(--climb);
     display: flex; flex-direction: column; align-items: center; justify-content: space-between;
@@ -156,6 +157,28 @@
   .end-emoji { font-size: 3rem; text-align: center; }
 
   @media (max-width: 879px) {
+    .app { gap: 10px; padding-top: 8px; }
+    header h1 { font-size: 1.25rem; }
+    header h1 span { display: none; }
+    header .btn { padding: 6px 10px; font-size: .9rem; }
+    .panel { padding: 10px; }
+    .status { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .95rem; }
+    .status small { display: none; }
+    .scores { margin-top: 0; gap: 10px; font-size: .82rem; }
+    .scores .rival-hand { display: none; }
+    .mountain { --lh: clamp(28px, calc((100dvh - 320px) / 11), 40px); padding: 8px 6px; gap: 3px; }
+    .ledge { min-height: var(--lh); padding: 1px 26px; }
+    .ledge.meadow, .ledge.summit { min-height: calc(var(--lh) + 10px); padding: 12px 6px 1px; }
+    .goat { --g: min(30px, calc(var(--lh) - 2px)); width: var(--g); height: var(--g); font-size: calc(var(--g) * .56); border-width: 2px; }
+    .goat .tag { font-size: 9px; padding: 1px 3px; }
+    .card { min-height: 64px; }
+    .hand-wrap h2 { display: none; }
+    .card { aspect-ratio: auto; padding: 6px 2px; }
+    .card .desc { display: none; }
+    .card .big { font-size: 1.6rem; }
+    .actions { margin-top: 6px; min-height: 32px; }
+    .actions .hint { font-size: .8rem; }
+    .actions .btn { padding: 5px 12px; }
     .side { display: contents; }
     .status-panel { order: 1; }
     .mountain { order: 2; }
@@ -184,8 +207,7 @@
 
   <div class="side">
     <div class="panel status-panel">
-      <div class="status" id="status" role="status" aria-live="polite"></div>
-      <div class="scores" id="scores"></div>
+      <div class="status"><span id="status" role="status" aria-live="polite"></span><span class="scores" id="scores"></span></div>
     </div>
     <div class="panel hand-wrap">
       <h2>Your hand</h2>

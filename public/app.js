@@ -239,8 +239,8 @@ function renderStatus() {
     return s;
   };
   els.scores.replaceChildren(
-    stat('You', `${onSummit(HUMAN)}/${GOATS_PER_PLAYER} at summit`),
-    stat('Rival', `${onSummit(RIVAL)}/${GOATS_PER_PLAYER} at summit`),
+    stat('🚩 You', `${onSummit(HUMAN)}/${GOATS_PER_PLAYER}`),
+    stat('Rival', `${onSummit(RIVAL)}/${GOATS_PER_PLAYER}`),
     stat('Deck', state.deck.length),
     backs,
   );
