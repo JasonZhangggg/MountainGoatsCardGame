@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cliffhoof</title>
+<meta name="description" content="A goat-herding card game. Race your three mountain goats to the summit and headbutt your rival off the ledges.">
+<meta name="theme-color" content="#e9efe6">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐐</text></svg>">
+<style>
+  :root {
+    --bg: #e9efe6;
+    --sky: #dbe7ef;
+    --panel: #ffffff;
+    --ink: #1e2a24;
+    --muted: #5b6a62;
+    --line: #c9d3cc;
+    --rock: #a7a29a;
+    --rock-dark: #8c867d;
+    --grass: #9cc68a;
+    --grass-dark: #7aa767;
+    --snow: #f7fbff;
+    --you: #e3a529;
+    --you-ink: #3b2a05;
+    --rival: #33475b;
+    --rival-ink: #f1f5f9;
+    --climb: #f3efe6;
+    --leap: #d9ecf7;
+    --slide: #f6ddd2;
+    --accent: #2f7a5b;
+    --danger: #b4452f;
+    --shadow: 0 1px 2px rgba(0,0,0,.08), 0 4px 14px rgba(0,0,0,.08);
+    --ledge-ink: rgba(0,0,0,.6);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141a17; --sky: #1a2229; --panel: #1f2723; --ink: #e8efe9; --muted: #9aa9a0; --line: #34413a;
+      --rock: #5d5a55; --rock-dark: #4a4743; --grass: #3f6b3a; --grass-dark: #335a2f; --snow: #c9d6e2;
+      --rival: #8fb3d6; --rival-ink: #0f1a24; --climb: #2b2f2a; --leap: #1d3442; --slide: #45291f;
+      --accent: #6fc39d; --danger: #f08a73; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 14px rgba(0,0,0,.3); --ledge-ink: rgba(255,255,255,.78);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141a17; --sky: #1a2229; --panel: #1f2723; --ink: #e8efe9; --muted: #9aa9a0; --line: #34413a;
+    --rock: #5d5a55; --rock-dark: #4a4743; --grass: #3f6b3a; --grass-dark: #335a2f; --snow: #c9d6e2;
+    --rival: #8fb3d6; --rival-ink: #0f1a24; --climb: #2b2f2a; --leap: #1d3442; --slide: #45291f;
+    --accent: #6fc39d; --danger: #f08a73; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 14px rgba(0,0,0,.3); --ledge-ink: rgba(255,255,255,.78);
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; min-height: 100dvh; background: var(--bg); color: var(--ink);
+    font: 16px/1.4 ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .app {
+    max-width: 1040px; margin: 0 auto; padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+    display: grid; gap: 16px; grid-template-columns: 1fr;
+  }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 1.5rem; letter-spacing: -.01em; flex: 1; }
+  header h1 span { font-size: .85rem; font-weight: 500; color: var(--muted); display: block; letter-spacing: 0; }
+  .btn {
+    border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 8px 14px;
+    font-weight: 600; box-shadow: var(--shadow);
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .mountain {
+    background: linear-gradient(var(--sky), var(--bg)); border-radius: 18px; padding: 14px 10px 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 4px; border: 1px solid var(--line);
+  }
+  .ledge {
+    position: relative; min-height: 46px; border-radius: 12px; display: flex; align-items: center;
+    justify-content: center; gap: 4px; padding: 4px 30px; transition: box-shadow .15s, outline-color .15s;
+    width: calc(52% + (10 - var(--pos)) * 4.8%); background: var(--rock);
+    box-shadow: inset 0 -4px 0 var(--rock-dark); outline: 3px solid transparent; outline-offset: 2px;
+  }
+  .ledge.outcrop { background: var(--grass); box-shadow: inset 0 -4px 0 var(--grass-dark); }
+  .ledge.meadow { background: var(--grass); box-shadow: inset 0 -4px 0 var(--grass-dark); }
+  .ledge.summit { background: var(--snow); box-shadow: inset 0 -4px 0 var(--line); }
+  .ledge.meadow, .ledge.summit { min-height: 62px; padding: 18px 8px 6px; }
+  .ledge.meadow .ledge-label, .ledge.summit .ledge-label, .ledge.summit .ledge-tag { top: 3px; transform: none; font-size: .65rem; }
+  .ledge.summit .ledge-label { color: rgba(0,0,0,.6); }
+  .ledge.preview { outline-color: var(--accent); }
+  .ledge-label {
+    position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: .75rem; font-weight: 700;
+    color: var(--ledge-ink); font-variant-numeric: tabular-nums;
+  }
+  .ledge-tag { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: .9rem; }
+  .ledge.summit .goat + .goat, .ledge.meadow .goat + .goat, .ledge.outcrop .goat + .goat { margin-left: -12px; }
+
+  .goat {
+    width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 21px;
+    border: 3px solid var(--you); background: #fff7e3; position: relative; padding: 0; line-height: 1;
+    box-shadow: 0 2px 4px rgba(0,0,0,.2); flex: none;
+  }
+  .goat .face { display: block; }
+  .goat.rival { border-color: var(--rival); background: #dbe5ef; border-radius: 9px; }
+  .goat.rival .face { transform: scaleX(-1); }
+  .goat .tag {
+    position: absolute; bottom: -5px; right: -5px; font-size: 10px; font-weight: 800; line-height: 1;
+    background: var(--you); color: var(--you-ink); border-radius: 6px; padding: 2px 4px;
+  }
+  .goat.rival .tag { background: var(--rival); color: var(--rival-ink); }
+  .goat.target { cursor: pointer; animation: pulse 1.1s ease-in-out infinite; z-index: 2; }
+  .goat.target:hover, .goat.target:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .goat.hit { animation: shake .45s ease .45s; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent); } }
+  @keyframes shake { 20%, 60% { transform: translateX(-4px) rotate(-8deg); } 40%, 80% { transform: translateX(4px) rotate(8deg); } }
+
+  .side { display: grid; gap: 12px; align-content: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px; box-shadow: var(--shadow); }
+  .status { font-weight: 700; min-height: 1.4em; }
+  .status small { display: block; font-weight: 500; color: var(--muted); min-height: 1.4em; }
+  .scores { display: flex; gap: 16px; font-size: .9rem; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
+  .scores b { color: var(--ink); }
+  .rival-hand { display: flex; gap: 4px; align-items: center; }
+  .card-back { width: 14px; height: 20px; border-radius: 3px; background: var(--rival); }
+
+  .hand-wrap { position: sticky; bottom: 0; z-index: 5; padding-bottom: env(safe-area-inset-bottom); }
+  .hand { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .card {
+    aspect-ratio: 5 / 7; border-radius: 12px; border: 2px solid var(--line); background: var(--climb);
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 8px 4px; text-align: center; box-shadow: var(--shadow); transition: transform .15s ease, border-color .15s;
+    user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  }
+  .card.leap { background: var(--leap); }
+  .card.rockslide { background: var(--slide); }
+  .card .big { font-size: clamp(1.6rem, 6vw, 2.3rem); font-weight: 800; line-height: 1; }
+  .card .name { font-size: .8rem; font-weight: 700; }
+  .card .desc { font-size: .66rem; color: var(--muted); line-height: 1.2; }
+  .card.selected { transform: translateY(-8px); border-color: var(--accent); }
+  .card:disabled { opacity: .55; cursor: not-allowed; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; align-items: center; min-height: 40px; }
+  .actions .hint { font-size: .85rem; color: var(--muted); flex: 1; }
+
+  .log { list-style: none; margin: 0; padding: 0; font-size: .85rem; max-height: 170px; overflow: auto; display: grid; gap: 4px; }
+  .log li { padding: 4px 8px; border-radius: 8px; background: color-mix(in srgb, var(--line) 35%, transparent); }
+  .log li.rival { border-left: 3px solid var(--rival); }
+  .log li.you { border-left: 3px solid var(--you); }
+  h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+
+  dialog {
+    border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--ink);
+    max-width: min(520px, calc(100vw - 32px)); padding: 20px; box-shadow: var(--shadow);
+  }
+  dialog::backdrop { background: rgba(10, 15, 12, .45); }
+  dialog h3 { margin: 0 0 8px; font-size: 1.3rem; }
+  dialog ul { padding-left: 1.2em; margin: 8px 0; }
+  dialog li { margin: 4px 0; }
+  .end-emoji { font-size: 3rem; text-align: center; }
+
+  @media (max-width: 879px) {
+    .side { display: contents; }
+    .status-panel { order: 1; }
+    .mountain { order: 2; }
+    .hand-wrap { order: 3; }
+    .log-panel { order: 4; }
+  }
+  @media (min-width: 880px) {
+    .app { grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); align-items: start; }
+    header { grid-column: 1 / -1; }
+    .hand-wrap { position: static; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Cliffhoof <span>Race your herd to the summit.</span></h1>
+    <button class="btn" id="rules-btn" type="button">How to play</button>
+    <button class="btn" id="new-btn" type="button">New game</button>
+  </header>
+
+  <section class="mountain" id="mountain" aria-label="The mountain"></section>
+
+  <div class="side">
+    <div class="panel status-panel">
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+      <div class="scores" id="scores"></div>
+    </div>
+    <div class="panel hand-wrap">
+      <h2>Your hand</h2>
+      <div class="hand" id="hand"></div>
+      <div class="actions">
+        <span class="hint" id="hint"></span>
+        <button class="btn" id="discard-btn" type="button" disabled>Discard</button>
+      </div>
+    </div>
+    <div class="panel log-panel">
+      <h2>Trail log</h2>
+      <ul class="log" id="log"></ul>
+    </div>
+  </div>
+</div>
+
+<dialog id="rules">
+  <h3>How to play Cliffhoof</h3>
+  <p>You and the rival each herd three goats from the meadow. The first herd to get all three goats onto the summit wins.</p>
+  <ul>
+    <li>On your turn, play one card or discard one. Then draw back to four.</li>
+    <li><b>Climb 1 to 5.</b> Move one of your goats up that many ledges. Overshooting the summit is fine.</li>
+    <li><b>Narrow ledges</b> (grey) fit one goat. Land on a rival goat and you <b>headbutt</b> it down 2 ledges. You can't land on your own goat.</li>
+    <li><b>Outcrops</b> (green, ledges 3 and 6) fit any number of goats. Goats there can't be headbutted or hit by rockslides.</li>
+    <li><b>Leap.</b> Jump one goat to the ledge just above the highest goat on the mountain.</li>
+    <li><b>Rockslide.</b> Knock one rival goat on a narrow ledge down 3.</li>
+    <li>A goat knocked onto an occupied narrow ledge keeps sliding until it finds room. Below ledge 1 is the meadow.</li>
+  </ul>
+  <p>Tap a card, then tap the goat it should move. Hover a highlighted goat to preview where it ends up.</p>
+  <form method="dialog"><button class="btn primary" type="submit">Got it</button></form>
+</dialog>
+
+<dialog id="end">
+  <div class="end-emoji" id="end-emoji"></div>
+  <h3 id="end-title"></h3>
+  <p id="end-text"></p>
+  <form method="dialog" style="display:flex;gap:8px">
+    <button class="btn primary" type="submit" id="again-btn" value="again">Play again</button>
+    <button class="btn" type="submit" value="close">Look at the board</button>
+  </form>
+</dialog>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
