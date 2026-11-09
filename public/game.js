@@ -192,18 +192,73 @@ const keepValue = (type) => {
   return info.kind === 'climb' ? info.n * 0.1 : 0.8;
 };
 
-export function chooseAiAction(state) {
+function scoredActions(state) {
   const me = state.turn;
   const hand = state.players[me].hand;
-  let best = null;
-  let bestScore = -Infinity;
-  for (const action of legalActions(state)) {
-    let score = evaluate(applyAction(state, action), me);
+  return legalActions(state).map((action) => {
+    const next = applyAction(state, action);
+    let score = evaluate(next, me);
     if (action.type === 'discard') score -= 1 + keepValue(hand.find((c) => c.id === action.cardId).type);
-    if (score > bestScore) {
-      bestScore = score;
-      best = action;
+    return { action, next, score };
+  });
+}
+
+const best = (scored) => scored.reduce((a, b) => (b.score > a.score ? b : a)).action;
+
+function expectedReply(next, me) {
+  if (next.winner !== null) return evaluate(next, me);
+  const opp = 1 - me;
+  const unseen = [...next.deck, ...next.players[opp].hand];
+  const outcomes = [...new Set(unseen.map((c) => c.type))].map((type) => {
+    const probe = structuredClone(next);
+    probe.players[opp].hand = [{ id: -1, type }];
+    let worst = evaluate(next, me);
+    for (const reply of legalActions(probe)) {
+      if (reply.type === 'play') worst = Math.min(worst, evaluate(applyAction(probe, reply), me));
     }
+    return { worst, p: unseen.filter((c) => c.type === type).length / unseen.length };
+  });
+  outcomes.sort((a, b) => a.worst - b.worst);
+  let covered = 0;
+  let expected = 0;
+  for (const { worst, p } of outcomes) {
+    const before = 1 - (1 - covered) ** HAND_SIZE;
+    covered += p;
+    expected += (1 - (1 - covered) ** HAND_SIZE - before) * worst;
   }
-  return best;
+  return expected;
+}
+
+export const AI_LEVELS = {
+  easy: {
+    label: 'Easy',
+    blurb: 'Wanders up the trail and often misses a good move.',
+    choose: (state, rand) => {
+      const scored = scoredActions(state);
+      const plays = scored.filter((s) => s.action.type === 'play');
+      if (plays.length && rand() < 0.45) return plays[Math.floor(rand() * plays.length)].action;
+      return best(scored);
+    },
+  },
+  normal: {
+    label: 'Normal',
+    blurb: 'Takes the best-looking move every turn.',
+    choose: (state) => best(scoredActions(state)),
+  },
+  hard: {
+    label: 'Hard',
+    blurb: 'Thinks one move ahead and guards against your best reply.',
+    choose: (state) => {
+      const me = state.turn;
+      const scored = scoredActions(state).map((s) => ({
+        ...s,
+        score: s.score - evaluate(s.next, me) + expectedReply(s.next, me),
+      }));
+      return best(scored);
+    },
+  },
+};
+
+export function chooseAiAction(state, level = 'normal', rand = Math.random) {
+  return AI_LEVELS[level].choose(state, rand);
 }

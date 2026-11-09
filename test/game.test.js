@@ -173,3 +173,43 @@ test('the AI beats a random player almost every game', () => {
   }
   assert.ok(aiWins / games > 0.9, `AI won ${aiWins}/${games}`);
 });
+
+const seeded = (x) => () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+
+test('every difficulty plays only legal moves through whole games', () => {
+  for (const level of ['easy', 'normal', 'hard']) {
+    const rand = seeded(9);
+    for (let seed = 0; seed < 60; seed++) {
+      let s = newGame(seed);
+      while (s.winner === null) {
+        s = applyAction(s, chooseAiAction(s, level, rand));
+        checkInvariants(s);
+      }
+    }
+  }
+});
+
+function headToHead(a, b, games) {
+  const rand = seeded(7);
+  let aWins = 0;
+  for (let seed = 0; seed < games; seed++) {
+    let s = newGame(seed);
+    const aSeat = seed % 2;
+    while (s.winner === null) s = applyAction(s, chooseAiAction(s, s.turn === aSeat ? a : b, rand));
+    if (s.winner === aSeat) aWins++;
+  }
+  return aWins / games;
+}
+
+test('difficulty levels are ordered: normal beats easy, hard beats normal', () => {
+  assert.ok(headToHead('normal', 'easy', 300) > 0.6, 'normal beats easy');
+  assert.ok(headToHead('hard', 'normal', 300) > 0.5, 'hard beats normal');
+});
+
+test('the AI takes a winning move when one is in hand', () => {
+  for (const level of ['easy', 'normal', 'hard']) {
+    const s = setup({ mine: [0, 0, 0], theirs: [10, 10, 8], hand: ['climb1', 'climb2', 'climb1', 'climb1'], turn: RIVAL });
+    const next = applyAction(s, chooseAiAction(s, level, () => 0.99));
+    assert.equal(next.winner, RIVAL, `${level} finishes the game`);
+  }
+});
