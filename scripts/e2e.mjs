@@ -93,7 +93,20 @@ async function playGame(page, mode) {
       await cards.first().click();
       await page.locator('#discard-btn').click();
     }
-    await waitTurnPassed(page);
+    try {
+      await waitTurnPassed(page);
+    } catch (e) {
+      await page.screenshot({ path: `${shots}/stalled.png` });
+      const why = await page.evaluate(() => ({
+        status: document.getElementById('status').textContent,
+        hint: document.getElementById('hint').textContent,
+        selected: document.querySelectorAll('#hand .card.selected').length,
+        enabled: document.querySelectorAll('#hand .card:not(:disabled)').length,
+        targets: document.querySelectorAll('.goat.target').length,
+        log: document.querySelector('#log li')?.textContent,
+      }));
+      throw new Error(`turn did not pass after the ${played ? 'play' : 'discard'}: ${JSON.stringify(why)}`);
+    }
     await checkBoard(page);
   }
   throw new Error('game did not finish within 120 human turns');
