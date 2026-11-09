@@ -180,7 +180,7 @@ while (state.phase === 'playing') {
     await observer.until((r) => !r.seats[2].connected, 'Cal away');
     await ana.page.waitForSelector('#skip-btn:not([hidden])');
     assert.match(await ana.page.textContent('#skip-btn'), /Skip Cal in \d+s/, 'skip counts down first');
-    await ana.page.waitForFunction(() => !document.querySelector('#skip-btn').disabled, null, { timeout: 10000 });
+    await ana.page.waitForFunction(() => !document.querySelector('#skip-btn').disabled, null, { timeout: observer.state.skipAfterMs + 10000 });
     assert.equal(await ana.page.textContent('#skip-btn'), "Skip Cal's turn");
     await ana.page.click('#skip-btn');
     state = await observer.until((r) => r.game.turnCount === turnCount + 1, 'skip');
