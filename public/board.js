@@ -413,12 +413,13 @@ export class Board {
     }
     for (const { p, m } of preview.knocks) this.goats[p]?.[m]?.classList.add('will-fall');
     for (const { m, n } of preview.tokens) {
-      const r = this.marks.piles[m].getBBox();
+      const top = spot(m, MOUNTAINS[m].height);
       const badge = document.createElement('span');
       badge.className = 'token-badge';
       badge.textContent = `+${n}`;
-      badge.style.left = `${((r.x + r.width) / W) * 100}%`;
-      badge.style.top = `${((r.y + r.height + 4) / H) * 100}%`;
+      badge.dataset.m = m;
+      badge.style.left = `${((top.x - 16) / W) * 100}%`;
+      badge.style.top = `${((top.y - 30) / H) * 100}%`;
       this.fx.append(badge);
       this.ghosts.push(badge);
     }

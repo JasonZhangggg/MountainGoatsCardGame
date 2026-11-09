@@ -3,12 +3,14 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { applyAction, score, topsHeld, MOUNTAINS } from '../src/rules.js';
 import { botMove } from '../test/bot.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const BASE = (process.argv[2] ?? 'http://localhost:8787').replace(/\/$/, '');
-const SHOTS = process.env.SHOTS ?? '/tmp/claude-0/-home-user-mountaingoatscardgame/0fd8b3e2-b668-5575-a9d6-f2093e116e87/scratchpad/shots';
+const SHOTS = process.env.SHOTS ?? join(tmpdir(), 'cliffhoof-shots');
 await mkdir(SHOTS, { recursive: true });
 
 const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } : undefined;
@@ -98,6 +100,15 @@ assert.equal(await cal.page.inputValue('#join-name'), 'Cal', 'the join form reme
 await cal.page.click('#join-submit');
 await cal.page.waitForSelector('#lobby:not([hidden])');
 
+const dee = await player('Dee', { viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true });
+await dee.page.goto(`${BASE}/r/${code}`);
+await dee.page.fill('#join-name', 'Dee');
+await press(dee, '#join-submit');
+await ana.page.waitForFunction(() => document.querySelectorAll('#seats [data-seat]').length === 4);
+await press(dee, '#leave-btn');
+await dee.page.waitForSelector('#landing:not([hidden])');
+assert.equal(new URL(dee.page.url()).pathname, '/', 'leaving the lobby returns to the start');
+await dee.context.close();
 await ana.page.waitForFunction(() => document.querySelectorAll('#seats [data-seat]').length === 3);
 assert.equal(await ana.page.isEnabled('#start-btn'), true, 'host can start with three players');
 assert.equal(await bea.page.isVisible('#start-btn'), false, 'only the host sees Start');
@@ -116,6 +127,8 @@ const observer = new Observer(code);
 let state = await observer.until((r) => r.phase === 'playing', 'game start');
 
 let reloaded = false;
+let skipped = false;
+let watched = false;
 let onesChecked = 0;
 let keyboardTurn = false;
 let previews = 0;
@@ -145,6 +158,41 @@ while (state.phase === 'playing') {
     await idle(bea, state.version);
     assert.match(await bea.page.textContent('#players [data-seat="1"]'), /You/, 'Bea keeps her seat after a reload');
     reloaded = true;
+    continue;
+  }
+
+  if (!watched && turnCount === 2) {
+    step('a late visitor watches');
+    const eve = await player('Eve', { viewport: { width: 1024, height: 768 } });
+    await eve.page.goto(`${BASE}/r/${code}`);
+    await eve.page.waitForSelector('#game:not([hidden])');
+    assert.match(await eve.page.textContent('#turn-hint'), /You are watching/, 'a visitor mid-game watches');
+    assert.equal(await eve.page.locator('#players .tag', { hasText: 'You' }).count(), 0, 'the visitor has no seat');
+    await eve.context.close();
+    state = await observer.until((r) => r.spectators === 1 && r.version > state.version, 'visitor gone');
+    watched = true;
+    continue;
+  }
+
+  if (!skipped && who === cal && turnCount >= 9) {
+    step('Cal drops out and gets skipped');
+    await cal.page.close();
+    await observer.until((r) => !r.seats[2].connected, 'Cal away');
+    await ana.page.waitForSelector('#skip-btn:not([hidden])');
+    assert.match(await ana.page.textContent('#skip-btn'), /Skip Cal in \d+s/, 'skip counts down first');
+    await ana.page.waitForFunction(() => !document.querySelector('#skip-btn').disabled, null, { timeout: 10000 });
+    assert.equal(await ana.page.textContent('#skip-btn'), "Skip Cal's turn");
+    await ana.page.click('#skip-btn');
+    state = await observer.until((r) => r.game.turnCount === turnCount + 1, 'skip');
+    assert.equal(state.game.events[0].type, 'skip', 'the turn was skipped');
+    cal.page = await cal.context.newPage();
+    cal.page.on('console', (m) => m.type() === 'error' && errors.push(`Cal: ${m.text()}`));
+    cal.page.on('pageerror', (e) => errors.push(`Cal: ${e.message}`));
+    await cal.page.goto(`${BASE}/r/${code}`);
+    await cal.page.waitForSelector('#game:not([hidden])');
+    state = await observer.until((r) => r.seats[2].connected, 'Cal back');
+    assert.match(await cal.page.textContent('#players [data-seat="2"]'), /You/, 'reopening the link reclaims the seat');
+    skipped = true;
     continue;
   }
 
@@ -196,8 +244,9 @@ while (state.phase === 'playing') {
   assert.deepEqual(ghosts.sort(), predicted.sort(), 'ghost goats sit where the move will land');
   if (ghosts.length) previews++;
 
-  const shotName = who === ana ? 'game-desktop' : who === bea ? 'game-phone' : null;
-  if (shotName && !shotsTaken.has(shotName) && turnCount >= 6 && ghosts.length) {
+  const shotName = { Ana: 'game-desktop', Bea: 'game-phone', Cal: 'game-dark-reduced-motion' }[who.label];
+  if (!shotsTaken.has(shotName) && turnCount >= 6 && ghosts.length) {
+    if (who.phone) await who.page.evaluate(() => scrollTo(0, 0));
     await shot(who, shotName);
     if (who.phone) {
       assert.equal(await overflow(who), 0, 'game screen fits a phone');
@@ -251,7 +300,7 @@ assert.equal(await bea.page.textContent('#turn-title'), 'Your turn');
 assert.equal(await ana.page.textContent('#turn-title'), "Bea's turn");
 assert.deepEqual(await scoresOn(cal), [0, 0, 0]);
 
-assert.ok(reloaded, 'reload check ran');
+assert.ok(reloaded && skipped && watched, 'reload, skip, and visitor checks ran');
 assert.ok(keyboardTurn, 'one turn was played with the keyboard');
 assert.ok(onesChecked > 0, 'the 1s control was exercised');
 assert.ok(previews > 5, 'many previews were checked');

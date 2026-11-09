@@ -791,7 +791,7 @@ function renderSelection(room) {
     const m = groupTarget(sel.faces, g);
     const detail = !g.length
       ? el('small', { textContent: gi === sel.active ? 'Tap dice to add them here' : 'Empty' })
-      : el('small', {}, m === -1 ? el('span', { className: 'bad', textContent: total < 5 ? 'needs 5 or more' : 'over 10, no mountain' }) : el('span', { className: 'ok', textContent: `climbs ${mountainName(m)}` }));
+      : el('small', {}, m === -1 ? el('span', { className: 'bad', textContent: total < 5 ? 'no mountain yet (needs 5–10)' : 'no mountain (over 10)' }) : el('span', { className: 'ok', textContent: `climbs ${mountainName(m)}` }));
     const label = g.length ? `${g.map((i) => sel.faces[i]).join(' + ')} = ${total}` : `Group ${LETTERS[gi]}`;
     const card = el('div', { className: `group${gi === sel.active ? ' active' : ''}`, role: 'button', tabIndex: 0, id: `group-${gi}` },
       el('span', { className: 'group-letter', textContent: LETTERS[gi], ariaHidden: 'true' }),
