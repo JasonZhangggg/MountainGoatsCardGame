@@ -1,6 +1,6 @@
 import {
-  newGame, legalActions, applyAction, chooseAiAction, CARD_TYPES,
-  OUTCROPS, MEADOW, SUMMIT, HUMAN, RIVAL, GOATS_PER_PLAYER, HAND_SIZE,
+  newGame, legalActions, applyAction, chooseAiAction, isConsistentState, CARD_TYPES,
+  OUTCROPS, MEADOW, SUMMIT, HUMAN, RIVAL, GOATS_PER_PLAYER,
 } from './game.js';
 
 const SAVE_KEY = 'cliffhoof:v1';
@@ -9,7 +9,7 @@ const LOG_LIMIT = 40;
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  mountain: $('mountain'), hand: $('hand'), hint: $('hint'), discard: $('discard-btn'),
+  mountain: $('mountain'), hand: $('hand'), hint: $('hint'), discard: $('discard-btn'), announce: $('announce'),
   status: $('status'), scores: $('scores'), log: $('log'), rules: $('rules'), end: $('end'),
 };
 
@@ -63,8 +63,7 @@ function parseSave(raw) {
     Array.isArray(s.deck) && s.deck.every(isCard) && Array.isArray(s.discard) && s.discard.every(isCard) &&
     (s.turn === HUMAN || s.turn === RIVAL) && (s.winner === null || s.winner === HUMAN || s.winner === RIVAL) &&
     Number.isInteger(s.rng) && Number.isInteger(s.turnCount) && Array.isArray(data.log);
-  if (!valid) return null;
-  if (s.winner === null && s.players.some((p) => p.hand.length !== HAND_SIZE)) return null;
+  if (!valid || !isConsistentState(s)) return null;
   return { state: { ...s, events: [] }, log: data.log.filter((l) => typeof l?.text === 'string').slice(0, LOG_LIMIT) };
 }
 
@@ -138,6 +137,7 @@ function renderGoat(owner, goat, pos, action, hit) {
   const el = document.createElement(action ? 'button' : 'span');
   el.className = `goat ${owner === HUMAN ? 'you' : 'rival'}${action ? ' target' : ''}${hit ? ' hit' : ''}`;
   el.dataset.key = `${owner}-${goat}`;
+  el.dataset.focus = `goat-${owner}-${goat}`;
   const label = `${capitalize(herd(owner))} goat ${goat + 1} on ${place(pos)}`;
   if (action) {
     el.type = 'button';
@@ -188,6 +188,7 @@ function renderHand() {
       const el = document.createElement('button');
       el.type = 'button';
       el.className = `card ${info.kind}${card.id === selectedCardId ? ' selected' : ''}`;
+      el.dataset.focus = `card-${card.id}`;
       el.disabled = !myTurn;
       el.setAttribute('aria-pressed', String(card.id === selectedCardId));
       el.setAttribute('aria-label', `${info.name}. ${face.desc}`);
@@ -254,11 +255,22 @@ function renderLog() {
 
 function render() {
   const before = goatRects();
+  const focusKey = document.activeElement?.dataset?.focus;
   renderMountain();
   renderHand();
   renderStatus();
   renderLog();
   animateMoves(before);
+  restoreFocus(focusKey);
+}
+
+function restoreFocus(focusKey) {
+  const active = document.activeElement;
+  const lost = !active || active === document.body || active === els.status;
+  if (!focusKey && !lost) return;
+  const same = focusKey && document.querySelector(`[data-focus="${focusKey}"]:not(:disabled)`);
+  const next = same || document.querySelector('.card:not(:disabled)') || els.status;
+  if (next !== active) next.focus({ preventScroll: true });
 }
 
 function record(events) {
@@ -266,6 +278,7 @@ function record(events) {
     .map((e) => ({ who: e.player === HUMAN ? 'you' : e.player === RIVAL ? 'rival' : '', text: DESCRIBE[e.type](e) }))
     .filter((l) => l.text);
   log = [...lines.reverse(), ...log].slice(0, LOG_LIMIT);
+  els.announce.textContent = lines.map((l) => l.text).reverse().join(' ');
 }
 
 function advance(action) {

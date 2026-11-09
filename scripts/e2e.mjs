@@ -8,6 +8,8 @@ const games = Number(process.argv[4] ?? 3);
 const browser = await chromium.launch();
 const errors = [];
 
+const focusKey = (page) => page.evaluate(() => document.activeElement?.dataset?.focus ?? document.activeElement?.id ?? document.activeElement?.tagName);
+
 async function playGame(page) {
   for (let turn = 0; turn < 200; turn++) {
     if (await page.locator('#end').evaluate((d) => d.open)) return page.locator('#end-title').textContent();
@@ -22,6 +24,7 @@ async function playGame(page) {
         await targets.first().hover();
         assert.equal(await page.locator('.ledge.preview').count(), 1, 'hover previews exactly one destination ledge');
         await targets.first().click();
+        assert.notEqual(await focusKey(page), 'BODY', 'focus is never dropped to the page body after a move');
         await page.waitForFunction(() => document.getElementById('end').open || document.querySelector('.card').disabled);
         played = true;
       } else {
@@ -55,6 +58,11 @@ for (const [label, options] of [['desktop', { viewport: { width: 1280, height: 9
     hand: document.querySelector('.hand-wrap').getBoundingClientRect().top,
   }));
   if (label === 'phone') assert.ok(fit.meadow <= fit.hand, `${label}: meadow visible above the hand without scrolling (${JSON.stringify(fit)})`);
+  await page.locator('.card').first().focus();
+  await page.keyboard.press('Enter');
+  assert.match(await focusKey(page), /^card-/, 'keyboard focus stays on the selected card');
+  await page.keyboard.press('Enter');
+  assert.match(await focusKey(page), /^card-/, 'keyboard focus stays on the card after deselecting');
   await page.locator('.card').first().click();
   await page.screenshot({ path: `${shots}/${label}-start.png` });
   await page.locator('.card').first().click();

@@ -13,7 +13,7 @@
     --sky: #dbe7ef;
     --panel: #ffffff;
     --ink: #1e2a24;
-    --muted: #5b6a62;
+    --muted: #4c5a53;
     --line: #c9d3cc;
     --rock: #a7a29a;
     --rock-dark: #8c867d;
@@ -30,7 +30,7 @@
     --accent: #2f7a5b;
     --danger: #b4452f;
     --shadow: 0 1px 2px rgba(0,0,0,.08), 0 4px 14px rgba(0,0,0,.08);
-    --ledge-ink: rgba(0,0,0,.6);
+    --ledge-ink: rgba(0,0,0,.72);
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -115,7 +115,8 @@
   .side { display: grid; gap: 12px; align-content: start; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px; box-shadow: var(--shadow); }
   .status { font-weight: 700; min-height: 1.4em; }
-  #status { display: block; }
+  #status { display: block; outline: none; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
   .status small { display: block; font-weight: 500; color: var(--muted); min-height: 1.4em; }
   .scores { display: flex; gap: 16px; font-size: .9rem; font-weight: 400; color: var(--muted); margin-top: 6px; flex-wrap: wrap; align-items: center; }
   .scores b { color: var(--ink); }
@@ -207,40 +208,41 @@
 
   <div class="side">
     <div class="panel status-panel">
-      <div class="status"><span id="status" role="status" aria-live="polite"></span><span class="scores" id="scores"></span></div>
+      <div class="status"><span id="status" role="status" aria-live="polite" tabindex="-1"></span><span class="scores" id="scores"></span></div>
     </div>
     <div class="panel hand-wrap">
       <h2>Your hand</h2>
       <div class="hand" id="hand"></div>
       <div class="actions">
-        <span class="hint" id="hint"></span>
+        <span class="hint" id="hint" aria-live="polite"></span>
         <button class="btn" id="discard-btn" type="button" disabled>Discard</button>
       </div>
     </div>
     <div class="panel log-panel">
       <h2>Trail log</h2>
       <ul class="log" id="log"></ul>
+      <p class="sr-only" id="announce" aria-live="polite"></p>
     </div>
   </div>
 </div>
 
-<dialog id="rules">
-  <h3>How to play Cliffhoof</h3>
+<dialog id="rules" aria-labelledby="rules-title">
+  <h3 id="rules-title">How to play Cliffhoof</h3>
   <p>You and the rival each herd three goats from the meadow. The first herd to get all three goats onto the summit wins.</p>
   <ul>
     <li>On your turn, play one card or discard one. Then draw back to four.</li>
     <li><b>Climb 1 to 5.</b> Move one of your goats up that many ledges. Overshooting the summit is fine.</li>
     <li><b>Narrow ledges</b> (grey) fit one goat. Land on a rival goat and you <b>headbutt</b> it down 2 ledges. You can't land on your own goat.</li>
     <li><b>Outcrops</b> (green, ledges 3 and 6) fit any number of goats. Goats there can't be headbutted or hit by rockslides.</li>
-    <li><b>Leap.</b> Jump one goat to the ledge just above the highest goat on the mountain.</li>
+    <li><b>Leap.</b> Jump one goat to the ledge just above the highest goat on the mountain. Goats already on the summit don't count.</li>
     <li><b>Rockslide.</b> Knock one rival goat on a narrow ledge down 3.</li>
     <li>A goat knocked onto an occupied narrow ledge keeps sliding until it finds room. Below ledge 1 is the meadow.</li>
   </ul>
-  <p>Tap a card, then tap the goat it should move. Hover a highlighted goat to preview where it ends up.</p>
+  <p>Tap a card, then tap a glowing goat: one of yours to climb or leap, a rival's for a rockslide. Hover a glowing goat to preview where it lands.</p>
   <form method="dialog"><button class="btn primary" type="submit">Got it</button></form>
 </dialog>
 
-<dialog id="end">
+<dialog id="end" aria-labelledby="end-title">
   <div class="end-emoji" id="end-emoji"></div>
   <h3 id="end-title"></h3>
   <p id="end-text"></p>

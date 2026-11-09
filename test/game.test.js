@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  newGame, legalActions, applyAction, chooseAiAction, isNarrow, CARD_TYPES,
+  newGame, legalActions, applyAction, chooseAiAction, isNarrow, isConsistentState, CARD_TYPES,
   HUMAN, RIVAL, SUMMIT, MEADOW, HAND_SIZE,
 } from '../public/game.js';
 
@@ -112,6 +112,23 @@ test('an empty deck is rebuilt from the discard pile before drawing', () => {
   assert.ok(s.events.some((e) => e.type === 'reshuffle'));
   assert.equal(s.discard.length, 0);
   assert.equal(s.deck.length + s.players[HUMAN].hand.length, 3);
+});
+
+test('consistency check accepts real games and rejects impossible boards', () => {
+  let s = newGame(3);
+  assert.ok(isConsistentState(s));
+  while (s.winner === null) s = applyAction(s, chooseAiAction(s));
+  assert.ok(isConsistentState(s), 'finished game');
+  const crowded = newGame(3);
+  crowded.players[HUMAN].goats = [5, 0, 0];
+  crowded.players[RIVAL].goats = [5, 0, 0];
+  assert.ok(!isConsistentState(crowded), 'two goats on a narrow ledge');
+  const unclaimed = newGame(3);
+  unclaimed.players[HUMAN].goats = [10, 10, 10];
+  assert.ok(!isConsistentState(unclaimed), 'full herd on the summit without a winner');
+  const cloned = newGame(3);
+  cloned.players[HUMAN].hand[1] = { ...cloned.players[HUMAN].hand[0] };
+  assert.ok(!isConsistentState(cloned), 'duplicated card');
 });
 
 function checkInvariants(s) {

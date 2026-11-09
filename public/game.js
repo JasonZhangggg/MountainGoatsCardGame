@@ -75,6 +75,19 @@ function destination(state, mover, info, from) {
   return to;
 }
 
+export function isConsistentState(s) {
+  const cards = [...s.deck, ...s.discard, ...s.players.flatMap((p) => p.hand)];
+  if (new Set(cards.map((c) => c.id)).size !== cards.length) return false;
+  for (const [type, { count }] of Object.entries(CARD_TYPES)) {
+    if (cards.filter((c) => c.type === type).length !== count) return false;
+  }
+  const goats = s.players.flatMap((p) => p.goats);
+  if (goats.some((pos) => isNarrow(pos) && goats.filter((q) => q === pos).length > 1)) return false;
+  const fullHerd = s.players.findIndex((p) => p.goats.every((pos) => pos === SUMMIT));
+  if (fullHerd !== -1 && fullHerd !== s.winner) return false;
+  return s.winner !== null || s.players.every((p) => p.hand.length === HAND_SIZE);
+}
+
 export function legalActions(state) {
   if (state.winner !== null) return [];
   const me = state.turn;
