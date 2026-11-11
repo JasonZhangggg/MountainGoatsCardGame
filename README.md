@@ -29,7 +29,7 @@ It runs as one [Cloudflare Worker](https://developers.cloudflare.com/workers/) w
 Clients connect to `/api/rooms/:code/ws` and send JSON:
 
 - `{t:'hello', name, token?}`: a known token reclaims its seat; otherwise a named player takes a free lobby seat; anyone else watches. Reply: `{t:'welcome', token, seat}`.
-- `{t:'start'}` (host, lobby, 2–4 players), `{t:'leave'}` (lobby only), `{t:'act', action}` (`roll` or `move`), `{t:'skip'}` (when the current player has been away for 20 seconds), `{t:'rematch'}` (host, after the game).
+- `{t:'start'}` (host, lobby, 2–4 players), `{t:'leave'}` (lobby only), `{t:'act', action}` (`roll` or `move`), `{t:'skip'}` (when the current player has been away for 20 seconds), `{t:'rematch'}` (host, after the game), `{t:'nudge'}` (a waiting player pings whoever is up, at most once a second; everyone gets `{t:'nudge', from, to}` and the room does not change).
 
 The server answers bad input with `{t:'error', message}` and broadcasts `{t:'state', room}` after every change. Seat tokens only ever go to their owner, in `welcome`. Clients also send a plain `ping` heartbeat, which the runtime answers with `pong` without waking the room.
 

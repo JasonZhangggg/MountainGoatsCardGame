@@ -230,6 +230,25 @@ await check('host starts; wrong-turn and malformed actions are rejected', async 
   await newcomer.close();
 });
 
+await check('a waiting player nudges whoever is up; everyone hears it, nothing else changes', async () => {
+  const [ana, bea] = players;
+  const version = spectator.state.version;
+  bea.send({ t: 'nudge' });
+  const heard = await Promise.all([...players, spectator].map((c) => c.next((m) => m.t === 'nudge', 'nudge')));
+  heard.forEach((m) => assert.deepEqual(m, { t: 'nudge', from: 1, to: 0 }));
+  bea.send({ t: 'nudge' });
+  assert.match(await bea.error('nudge during cooldown'), /nudge again in 1s/);
+  ana.send({ t: 'nudge' });
+  assert.match(await ana.error('nudging yourself'), /your turn/);
+  spectator.send({ t: 'nudge' });
+  assert.match(await spectator.error('spectator nudge'), /seated/);
+  await sleep(1050);
+  bea.send({ t: 'nudge' });
+  await ana.next((m) => m.t === 'nudge', 'nudge after the cooldown');
+  assert.equal(spectator.state.version, version, 'a nudge never changes the room');
+  for (const c of [...players, spectator]) c.inbox = c.inbox.filter((m) => m.t !== 'nudge');
+});
+
 let reconnected = false;
 let skipped = false;
 let badToken = false;

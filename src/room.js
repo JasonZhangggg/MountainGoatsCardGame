@@ -63,14 +63,18 @@ export class Room extends DurableObject {
       const now = Date.now();
       const result = handle(this.room, msg, {
         token: attachment.token, now, connected: this.connected, skipAfterMs: this.skipAfterMs,
-        seed: crypto.getRandomValues(new Uint32Array(1))[0],
+        seed: crypto.getRandomValues(new Uint32Array(1))[0], nudgedAt: attachment.nudgedAt,
       });
       if (result.welcome) {
-        ws.serializeAttachment({ token: result.welcome.token, hello: true });
+        ws.serializeAttachment({ ...attachment, token: result.welcome.token, hello: true });
         ws.send(JSON.stringify({ t: 'welcome', ...result.welcome }));
       }
-      if (result.left) ws.serializeAttachment({ token: null, hello: true });
+      if (result.left) ws.serializeAttachment({ ...attachment, token: null, hello: true });
       if (result.room) await this.commit(result.room);
+      if (result.nudge) {
+        ws.serializeAttachment({ ...attachment, nudgedAt: now });
+        for (const other of this.ctx.getWebSockets()) this.send(other, { t: 'nudge', ...result.nudge });
+      }
     } catch (err) {
       const known = err instanceof RoomError || err instanceof IllegalAction;
       if (!known) console.error(JSON.stringify({ message: 'room message failed', code: this.room?.code, error: String(err?.stack ?? err) }));

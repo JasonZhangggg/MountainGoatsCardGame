@@ -2,6 +2,7 @@ import { createGame, applyAction, publicView, IllegalAction, MIN_PLAYERS, MAX_PL
 
 export const PALETTE = ['#f5c518', '#f4f1e8', '#e5383b', '#3a3d44'];
 export const SKIP_AFTER_MS = 20_000;
+export const NUDGE_COOLDOWN_MS = 1_000;
 export const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
 export const MAX_MESSAGE_BYTES = 2048;
 export const NAME_MAX = 16;
@@ -58,6 +59,7 @@ export function parseMessage(raw) {
     case 'leave':
     case 'skip':
     case 'rematch':
+    case 'nudge':
       return { t: msg.t };
     case 'act': {
       const a = msg.action;
@@ -93,8 +95,8 @@ function requireLeader(room, seat, ctx) {
 const gamePlayers = (seats) => seats.map(({ name, color }) => ({ name, color }));
 
 /**
- * Applies one validated client message. ctx: { token, now, connected(token), skipAfterMs, seed }.
- * Returns { room, welcome? } where room is the next room, or null when nothing changed.
+ * Applies one validated client message. ctx: { token, now, connected(token), skipAfterMs, seed, nudgedAt? }.
+ * Returns { room, welcome?, left?, nudge? } where room is the next room, or null when nothing changed.
  */
 export function handle(room, msg, ctx) {
   const next = structuredClone(room);
@@ -152,6 +154,17 @@ export function handle(room, msg, ctx) {
       next.game = applyAction(room.game, current, { type: 'skip' });
       if (next.game.phase === 'over') next.phase = 'over';
       return { room: next };
+    }
+    case 'nudge': {
+      const seat = requireSeat(room, ctx.token);
+      if (room.phase !== 'playing') throw new RoomError('No game is in progress.');
+      const current = room.game.turn;
+      if (current === seat) throw new RoomError("It's your turn, so just make your move.");
+      const target = room.seats[current];
+      if (!ctx.connected(target.token)) throw new RoomError(`${target.name} is away, so a nudge won't reach them.`);
+      const wait = (ctx.nudgedAt ?? -Infinity) + NUDGE_COOLDOWN_MS - ctx.now;
+      if (wait > 0) throw new RoomError(`You can nudge again in ${Math.ceil(wait / 1000)}s.`);
+      return { room: null, nudge: { from: seat, to: current } };
     }
     case 'rematch': {
       const seat = requireSeat(room, ctx.token);

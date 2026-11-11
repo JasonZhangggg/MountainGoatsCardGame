@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CODE_RE, PALETTE, RoomError, cleanName, handle, markDisconnected, newRoom, parseMessage, randomCode, viewFor,
+  CODE_RE, NUDGE_COOLDOWN_MS, PALETTE, RoomError, cleanName, handle, markDisconnected, newRoom, parseMessage, randomCode, viewFor,
 } from '../src/room-logic.js';
 import { IllegalAction } from '../src/rules.js';
 
@@ -156,4 +156,19 @@ test('views never contain seat tokens and resolve `you` from the socket token', 
   const raw = JSON.stringify(view);
   for (const t of tokens) assert.ok(!raw.includes(t), 'no token in the view');
   assert.ok(!('rng' in view.game), 'no dice seed in the view');
+});
+
+test('a waiting player can nudge whoever is taking their turn, once per cooldown', () => {
+  const { room: lobbyRoom, tokens } = lobby(['A', 'B', 'C']);
+  const { room } = handle(lobbyRoom, { t: 'start' }, ctx(tokens[0]));
+  assert.equal(parseMessage(JSON.stringify({ t: 'nudge', extra: 1 })).t, 'nudge');
+  const result = handle(room, { t: 'nudge' }, ctx(tokens[2]));
+  assert.deepEqual(result, { room: null, nudge: { from: 2, to: 0 } }, 'the nudge names sender and target and changes nothing');
+  assert.throws(() => handle(room, { t: 'nudge' }, ctx(tokens[0])), /your turn/, 'you cannot nudge yourself');
+  assert.throws(() => handle(room, { t: 'nudge' }, ctx(null)), /seated/, 'watchers cannot nudge');
+  assert.throws(() => handle(room, { t: 'nudge' }, ctx(tokens[1], { nudgedAt: 10_000 - 400 })), /again in 1s/);
+  assert.ok(handle(room, { t: 'nudge' }, ctx(tokens[1], { nudgedAt: 10_000 - NUDGE_COOLDOWN_MS })).nudge, 'the cooldown ends on time');
+  const away = (t) => t !== tokens[0];
+  assert.throws(() => handle(room, { t: 'nudge' }, ctx(tokens[1], { connected: away })), /away/, 'an away player is skipped, not nudged');
+  assert.throws(() => handle(lobbyRoom, { t: 'nudge' }, ctx(tokens[1])), /No game/);
 });

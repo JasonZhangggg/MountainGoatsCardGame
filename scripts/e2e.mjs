@@ -127,6 +127,7 @@ const observer = new Observer(code);
 let state = await observer.until((r) => r.phase === 'playing', 'game start');
 
 let reloaded = false;
+let nudged = false;
 let skipped = false;
 let watched = false;
 let onesChecked = 0;
@@ -149,6 +150,19 @@ while (state.phase === 'playing') {
   const { turn, turnCount } = state.game;
   const who = seats[turn];
   await checkScores(state.version);
+
+  if (!nudged && turnCount === 1) {
+    step('Ana mashes the nudge button at Bea');
+    await idle(ana, state.version);
+    assert.match(await ana.page.textContent('#nudge-btn'), /Nudge Bea/);
+    assert.equal(await bea.page.isVisible('#nudge-btn'), false, 'the player who is up has no nudge button');
+    assert.equal(await cal.page.isVisible('#nudge-btn'), true, 'every waiting player can nudge');
+    for (let i = 0; i < 5; i++) await ana.page.click('#nudge-btn');
+    // Mashed presses queue into one nudge per cooldown, so the streak shows on both ends.
+    await bea.page.waitForFunction(() => /Ana is nudging you ×[2-9]/.test(document.querySelector('#toast').textContent), null, { timeout: 8000 });
+    await ana.page.waitForFunction(() => /^×[2-9]$/.test(document.querySelector('#nudge-combo').textContent) && !document.querySelector('#nudge-combo').hidden, null, { timeout: 8000 });
+    nudged = true;
+  }
 
   if (!reloaded && turnCount === 4) {
     step(`reload ${bea.label}'s page mid-game`);

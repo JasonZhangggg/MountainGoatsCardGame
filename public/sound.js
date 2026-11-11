@@ -51,6 +51,8 @@ function noise({ at = 0, dur = 0.3, gain = 0.08, freq = 600 } = {}) {
   src.start(a.currentTime + at);
 }
 
+const semis = (n) => 2 ** (n / 12);
+
 const arpeggio = (notes, step, opts) => notes.forEach((f, i) => tone(f, { ...opts, at: i * step }));
 
 export const sfx = {
@@ -74,6 +76,21 @@ export const sfx = {
     tone(392, { dur: 0.35, type: 'sawtooth', gain: 0.03 });
     tone(523, { at: 0.3, dur: 0.5, type: 'sawtooth', gain: 0.03 });
   },
+  // A nudge streak climbs a semitone per nudge, capped at an octave, so mashing builds.
+  nudgeTap: (step = 0) => {
+    const k = semis(step);
+    tone(380 * k, { dur: 0.09, to: 760 * k, type: 'square', gain: 0.03 });
+    tone(1200 * k, { at: 0.03, dur: 0.14, type: 'sine', gain: 0.05 });
+  },
+  nudge: (step = 0) => {
+    const k = semis(step);
+    for (const at of [0, 0.17]) {
+      tone(1319 * k, { at, dur: 0.6, type: 'sine', gain: 0.13 });
+      tone(3300 * k, { at, dur: 0.18, type: 'sine', gain: 0.03 });
+      tone(660 * k, { at, dur: 0.45, type: 'triangle', gain: 0.06 });
+    }
+  },
+  nudgeFar: (step = 0) => tone(1319 * semis(step), { dur: 0.3, type: 'sine', gain: 0.025 }),
   turn: () => arpeggio([660, 880], 0.1, { dur: 0.18, type: 'sine', gain: 0.06 }),
   join: () => tone(600, { dur: 0.1, to: 900, type: 'sine', gain: 0.04 }),
   error: () => tone(200, { dur: 0.15, type: 'square', gain: 0.03 }),

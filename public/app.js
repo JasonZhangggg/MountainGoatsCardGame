@@ -397,7 +397,11 @@ function onMessage(data) {
   } else if (msg.t === 'state') {
     app.clockOffset = msg.room.now - Date.now();
     enqueue(msg.room);
+  } else if (msg.t === 'nudge') {
+    onNudge(msg);
   } else if (msg.t === 'error') {
+    // Mashing the nudge button can land a press just inside the server's cooldown; that is not worth an error.
+    if (msg.message.startsWith('You can nudge again')) return;
     sfx.error();
     toast(msg.message);
     if (app.pending) {
@@ -739,6 +743,20 @@ function renderTurn(room) {
     app.board?.clearPreview();
   }
 
+  const canNudge = !mine && me != null && seat.connected && room.phase === 'playing';
+  toggle('nudge-btn', canNudge);
+  const target = `${game.turnCount}:${cur}`;
+  if (nudge.target !== target) {
+    nudge.target = target;
+    nudge.queued = false;
+    nudge.combo = 0;
+    $('nudge-combo').hidden = true;
+  }
+  if (canNudge) {
+    $('nudge-label').textContent = `Nudge ${player.name}`;
+    $('nudge-btn').setAttribute('aria-label', `Nudge ${player.name} to hurry up`);
+  }
+
   const away = !mine && me != null && !seat.connected && seat.disconnectedAt != null;
   toggle('skip-btn', away);
   if (away) {
@@ -952,6 +970,16 @@ $('roll-btn').addEventListener('click', () => {
   startTumble();
 });
 $('skip-btn').addEventListener('click', () => send({ t: 'skip' }));
+$('nudge-btn').addEventListener('click', () => {
+  restart($('nudge-btn'), 'hit');
+  if (Date.now() >= nudge.readyAt) {
+    fireNudge();
+  } else {
+    // Presses during the cooldown queue one nudge for the moment it ends, so mashing keeps a steady beat.
+    nudge.queued = true;
+    sfx.tap();
+  }
+});
 $('rematch-btn').addEventListener('click', () => send({ t: 'rematch' }));
 
 document.addEventListener('keydown', (e) => {
@@ -1060,6 +1088,119 @@ function logEvents(events, players) {
   }
   while (log.children.length > 60) log.lastChild.remove();
   announce(lines.reverse().map(([, t]) => t).join(' '));
+}
+
+/* ---------- nudges ---------- */
+
+// The server allows one nudge per second per player; the margin keeps network jitter from tripping it.
+const NUDGE_EVERY_MS = 1150;
+const STREAK_MS = 2600;
+const nudge = { readyAt: 0, queued: false, timer: null, target: null, combo: 0, lastAt: 0, seen: new Map(), ring: null, title: null };
+const pitch = (count) => Math.min(count - 1, 12);
+
+function restart(node, cls) {
+  node.classList.remove(cls);
+  void node.offsetWidth;
+  node.classList.add(cls);
+}
+
+const bellIcon = () => $('nudge-btn').querySelector('.bell').cloneNode(true);
+
+function fireNudge() {
+  nudge.queued = false;
+  if (!send({ t: 'nudge' })) return;
+  const now = Date.now();
+  nudge.combo = now - nudge.lastAt < STREAK_MS ? nudge.combo + 1 : 1;
+  nudge.lastAt = now;
+  nudge.readyAt = now + NUDGE_EVERY_MS;
+  const btn = $('nudge-btn');
+  btn.style.setProperty('--cool', `${NUDGE_EVERY_MS}ms`);
+  restart(btn, 'cooling');
+  sfx.nudgeTap(pitch(nudge.combo));
+  const badge = $('nudge-combo');
+  badge.hidden = nudge.combo < 2;
+  badge.textContent = `×${nudge.combo}`;
+  if (nudge.combo >= 2) restart(badge, 'bump');
+  sparks(btn, nudge.combo);
+  clearTimeout(nudge.timer);
+  nudge.timer = setTimeout(nudgeReady, NUDGE_EVERY_MS);
+}
+
+function nudgeReady() {
+  if (nudge.queued) return fireNudge();
+  $('nudge-btn').classList.remove('cooling');
+  nudge.timer = setTimeout(() => ($('nudge-combo').hidden = true), STREAK_MS - NUDGE_EVERY_MS);
+}
+
+const SPARK_COLORS = ['#f5c518', '#e5383b', '#4389b8', '#6cbf4a'];
+function sparks(from, count) {
+  if (reduced()) return;
+  const r = from.getBoundingClientRect();
+  const n = Math.min(3 + count, 10);
+  for (let i = 0; i < n; i++) {
+    const s = i % 2 ? el('span', { className: 'spark dot' }) : el('span', { className: 'spark' }, bellIcon());
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * 2.2;
+    const dist = 50 + Math.random() * 40 + count * 4;
+    s.style.cssText = `--x:${r.left + r.width / 2 - 9}px;--y:${r.top + r.height / 2 - 9}px;--dx:${Math.cos(angle) * dist}px;--dy:${Math.sin(angle) * dist}px;--rot:${(Math.random() - 0.5) * 90}deg;--c:${SPARK_COLORS[i % 4]}`;
+    s.addEventListener('animationend', () => s.remove(), { once: true });
+    document.body.append(s);
+  }
+}
+
+function streak(key) {
+  const now = Date.now();
+  const prev = nudge.seen.get(key);
+  const count = prev && now - prev.at < STREAK_MS ? prev.count + 1 : 1;
+  nudge.seen.set(key, { count, at: now });
+  return count;
+}
+
+function bubble(card, count) {
+  card.querySelector('.nudge-bubble')?.remove();
+  const b = el('span', { className: 'nudge-bubble', textContent: count > 1 ? `×${count}` : '' });
+  b.prepend(bellIcon());
+  b.setAttribute('aria-hidden', 'true');
+  card.append(b);
+  setTimeout(() => b.remove(), 1600);
+}
+
+function flashTitle() {
+  if (nudge.title) return;
+  const bell = '🔔 ';
+  const strip = () => document.title.startsWith(bell) && (document.title = document.title.slice(bell.length));
+  nudge.title = setInterval(() => (strip() || (document.title = bell + document.title)), 900);
+  document.addEventListener('visibilitychange', function stop() {
+    if (document.hidden) return;
+    clearInterval(nudge.title);
+    nudge.title = null;
+    strip();
+    document.removeEventListener('visibilitychange', stop);
+  });
+}
+
+function onNudge({ from, to }) {
+  // The server already checked the nudge; the board may still be animating the previous turn, so don't re-check whose turn it is here.
+  const room = app.room;
+  if (!room?.game) return;
+  const count = streak(`${from}>${to}`);
+  const name = room.game.players[from]?.name ?? 'Someone';
+  const card = visibleTarget(document.querySelector(`#strip [data-seat="${to}"]`), document.querySelector(`#players [data-seat="${to}"]`));
+  if (card) {
+    restart(card, 'nudged');
+    bubble(card, count);
+  }
+  if (to === room.you) {
+    sfx.nudge(pitch(count));
+    navigator.vibrate?.(count > 1 ? 90 : [120, 60, 120]);
+    toast(count > 1 ? `${name} is nudging you ×${count}! It's your turn.` : `${name} nudged you. It's your turn!`);
+    restart($('turn'), 'nudged');
+    restart(document.body, 'ringing');
+    clearTimeout(nudge.ring);
+    nudge.ring = setTimeout(() => document.body.classList.remove('ringing'), 800);
+    if (document.hidden) flashTitle();
+  } else if (from !== room.you) {
+    sfx.nudgeFar(pitch(count));
+  }
 }
 
 function visibleTarget(...els) {
