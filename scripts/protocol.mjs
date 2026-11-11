@@ -232,7 +232,8 @@ await check('host starts; wrong-turn and malformed actions are rejected', async 
 
 await check('a waiting player nudges whoever is up; everyone hears it, nothing else changes', async () => {
   const [ana, bea] = players;
-  const version = spectator.state.version;
+  // Presence updates (the late visitor from the last check leaving) may still arrive, so compare the game, not the version.
+  const game = JSON.stringify(spectator.state.game);
   bea.send({ t: 'nudge' });
   const heard = await Promise.all([...players, spectator].map((c) => c.next((m) => m.t === 'nudge', 'nudge')));
   heard.forEach((m) => assert.deepEqual(m, { t: 'nudge', from: 1, to: 0 }));
@@ -245,7 +246,7 @@ await check('a waiting player nudges whoever is up; everyone hears it, nothing e
   await sleep(1050);
   bea.send({ t: 'nudge' });
   await ana.next((m) => m.t === 'nudge', 'nudge after the cooldown');
-  assert.equal(spectator.state.version, version, 'a nudge never changes the room');
+  assert.equal(JSON.stringify(spectator.state.game), game, 'a nudge never changes the game');
   for (const c of [...players, spectator]) c.inbox = c.inbox.filter((m) => m.t !== 'nudge');
 });
 
